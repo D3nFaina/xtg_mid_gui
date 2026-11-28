@@ -1,20 +1,20 @@
-"""Mean spectrum = constant baseline ("zero line") + a broad pedestal + two narrow peaks,
+"""Mean spectrum = constant baseline ("zero line") + a broad pedestal + two narrow spikes,
 and the split of the gas-monitor (XGM) pulse energy between the three components.
 
-* Broad pedestal: a split Gaussian (σ_left, σ_right around one centre).  The p11456 HIREX
-  pedestal is clearly asymmetric (rises over ~80 px, falls over ~130 px); a symmetric
-  Gaussian leaves a large residual there.  Set ``asym=False`` for a plain Gaussian.
-* Narrow peaks: Gaussians integrated over each pixel (the spikes are only 1-2 px wide, so
-  sampling the curve at the pixel centre would bias width and area).
-* The two spikes share one σ (they are ~3 px apart and overlap; with free widths the fit trades
-  width and area between them).  Set ``same_width=False`` to free them.
-* Weights: σ_i = √(max(y_i - c0, 0) + noise²) (counting-like), so the long, low pedestal
-  counts in the fit and is not swamped by the 300-count spikes.
+* Pedestal: split Gaussian (one centre, σ_left and σ_right): the p11456 HIREX pedestal rises
+  over ~80 px and falls over ~130 px.  ``asym=False`` makes it a plain Gaussian.
+* Spikes: pseudo-Voigt  (1-η)·Gaussian + η·Lorentzian with the same FWHM, integrated over each
+  pixel.  η is shared by both spikes and fitted (0 = pure Gaussian, 1 = pure Lorentzian);
+  ``gauss_only=True`` fixes η = 0.  The measured spikes are ~1.5 px wide with wings that reach
+  ±5 px: a Gaussian cannot have both, so with η = 0 the wings are left out of every component.
+* Fit in two steps: (1) the pedestal on the spectrum with the spike region cut out, (2) the
+  spikes on what is left, started at the two highest local maxima; then everything together,
+  starting from (1)+(2) and from other placements of the second spike.  Smallest χ² wins.
 
-Every parameter "A" is the area of its component, so the components are added, never
-subtracted from each other: each count above the zero line belongs to exactly one model and
-nothing is counted twice.  The XGM mean is the energy of the whole spectrum above the zero
-line, so component i carries  E_i = XGM · A_i / (A_broad + A_1 + A_2).
+Every "A" is the area of its component (for the spikes including the Lorentzian tails).  The
+components are added, never subtracted from each other, so each count above the zero line
+belongs to exactly one model and nothing is counted twice.  The XGM mean is the energy of the
+whole spectrum above the zero line, so component i carries E_i = XGM · A_i / ΣA.
 """
 from __future__ import annotations
 
@@ -24,19 +24,19 @@ from scipy.special import erf
 NAMES = ("broad", "peak 1", "peak 2")
 SQ2PI = np.sqrt(2 * np.pi)
 S2 = np.sqrt(2.0)
+HWHM = np.sqrt(2 * np.log(2))           # Lorentzian HWHM = this x Gaussian σ  (same FWHM)
 _last_error = [""]
 
-# Start values read off the p11456 HIREX mean spectrum (pixels, frame 20, digitised from the GUI
-# plot of 2026-11-28): zero line 0; pedestal ~18 counts high, peak near px 1888, falling to 0 by
-# ~1800 on the left and ~2020 on the right (σ_left ~28, σ_right ~50); spike at px 1888 (~280 counts
-# above the pedestal, σ ~1.6) and a second one at px 1891 (~150 counts, σ ~1.4).
-# (height above the zero line, centre, σ) - the pedestal with (σ_left, σ_right).
-HIREX_START = dict(zero=0.0, broad=(18.0, 1888.0, (28.0, 50.0)), peak1=(280.0, 1888.2, 1.6),
-                   peak2=(150.0, 1891.3, 1.4))
+# Start values from the p11456 HIREX mean spectra (pixels, frame 20, 2026-11-28): pedestal peaking
+# near px 1888 (σ_left ~28, σ_right ~50), spikes at px ~1888 and ~1890, σ ~0.6-0.8 px.
+# (height above the zero line, centre, σ); the pedestal with (σ_left, σ_right).
+HIREX_START = dict(zero=0.0, broad=(30.0, 1888.0, (28.0, 50.0)), peak1=(600.0, 1888.0, 0.7),
+                   peak2=(400.0, 1890.0, 0.7), eta=0.5)
 
-# p = [c0, A_b, x_b, sL_b, sR_b, A_1, x_1, s_1, A_2, x_2, s_2]
-BROAD, PEAK1, PEAK2 = slice(1, 5), slice(5, 8), slice(8, 11)
+# p = [c0, A_b, x_b, sL_b, sR_b, A_1, x_1, s_1, A_2, x_2, s_2, eta]
+BROAD, PEAK1, PEAK2, ETA = slice(1, 5), slice(5, 8), slice(8, 11), 11
 AREAS = [1, 5, 8]
+NPAR = 12
 
 
 def split_gauss(x, area, x0, sl, sr):
@@ -46,8 +46,17 @@ def split_gauss(x, area, x0, sl, sr):
 
 
 def pix_gauss(x, area, x0, sig, w=1.0):
-    """Gaussian of area `area` integrated over pixels of width w centred on x (divided by w)."""
+    """Gaussian of area `area` averaged over pixels of width w centred on x."""
     return area * 0.5 * (erf((x + w / 2 - x0) / (S2 * sig)) - erf((x - w / 2 - x0) / (S2 * sig))) / w
+
+
+def pix_lorentz(x, area, x0, hwhm, w=1.0):
+    return area / np.pi * (np.arctan((x + w / 2 - x0) / hwhm) - np.arctan((x - w / 2 - x0) / hwhm)) / w
+
+
+def pix_pvoigt(x, area, x0, sig, eta, w=1.0):
+    g = pix_gauss(x, area, x0, sig, w)
+    return g if eta == 0 else (1 - eta) * g + eta * pix_lorentz(x, area, x0, HWHM * sig, w)
 
 
 def gauss(x, area, x0, sig):
@@ -56,7 +65,7 @@ def gauss(x, area, x0, sig):
 
 def components(x, p, w=1.0):
     """The three components (without the zero line) at x."""
-    return (split_gauss(x, *p[BROAD]), pix_gauss(x, *p[PEAK1], w), pix_gauss(x, *p[PEAK2], w))
+    return (split_gauss(x, *p[BROAD]), pix_pvoigt(x, *p[PEAK1], p[ETA], w), pix_pvoigt(x, *p[PEAK2], p[ETA], w))
 
 
 def model(x, p, w=1.0):
@@ -65,68 +74,51 @@ def model(x, p, w=1.0):
 
 
 def start_params(start):
-    """{zero, broad: (h, x0, (sL, sR) or s), peak1/2: (h, x0, s)} -> parameter vector (areas)."""
+    """{zero, broad: (h, x0, (sL, sR) or s), peak1/2: (h, x0, s), eta} -> parameter vector."""
     h, x0, s = start["broad"]
     sl, sr = (s, s) if np.isscalar(s) else s
     out = [start.get("zero", 0.0), h * np.sqrt(np.pi / 2) * (sl + sr), x0, sl, sr]
     for k in ("peak1", "peak2"):
         h, x0, s = start[k]
         out += [h * s * SQ2PI, x0, s]
-    return np.array(out, float)
+    return np.array(out + [start.get("eta", 0.5)], float)
 
 
-def _guess(x, y):
-    """Start values from the data: highest point, its half width on the narrower side, the
-    pedestal from the spectrum with the spike cut out, the second spike as the next maximum."""
-    dx = abs(float(np.median(np.diff(x)))) or 1.0
-    n = len(x)
-    edge = max(3, n // 20)
-    c0 = float(np.nanmedian(np.r_[y[:edge], y[-edge:]]))
-    z = y - c0
-    i1 = int(np.nanargmax(z))
-    half = z[i1] / 2
-    lo = i1
-    while lo > 0 and z[lo] > half:
-        lo -= 1
-    hi = i1
-    while hi < n - 1 and z[hi] > half:
-        hi += 1
-    s_n = max(min(i1 - lo, hi - i1) * dx / 1.1775, dx / 2)
-    cut = np.abs(x - x[i1]) > 10 * s_n
-    w = np.clip(z, 0, None) * cut
+def _pedestal_guess(x, y, c0, xp, cutw):
+    w = np.clip(y - c0, 0, None) * (np.abs(x - xp) > cutw)
     if w.sum() <= 0:
-        w = np.clip(z, 0, None)
+        w = np.clip(y - c0, 0, None)
     xb = float(np.sum(w * x) / w.sum())
     left, right = w * (x < xb), w * (x >= xb)
-    sl = float(np.sqrt(max(np.sum(left * (x - xb) ** 2) / max(left.sum(), 1e-12), (5 * s_n) ** 2)))
-    sr = float(np.sqrt(max(np.sum(right * (x - xb) ** 2) / max(right.sum(), 1e-12), (5 * s_n) ** 2)))
-    a_b = float(np.sum(w) * dx / max(cut.mean(), 0.5))
-    ped = split_gauss(x, a_b, xb, sl, sr)
-    a_1 = float(max(z[i1] - ped[i1], z[i1] * 0.3) * s_n * SQ2PI)
-    rest = z - ped
-    loc = np.zeros(n, bool)
-    loc[1:-1] = (z[1:-1] >= z[:-2]) & (z[1:-1] >= z[2:])
-    loc &= (np.abs(x - x[i1]) <= 10 * s_n) & (np.arange(n) != i1)
-    if loc.any():
-        i2 = int(np.flatnonzero(loc)[np.argmax(rest[loc])])
-        x2, a_2 = float(x[i2]), float(max(rest[i2], z[i1] * 0.1) * s_n * SQ2PI)
-    else:
-        x2, a_2 = float(x[i1] + 1.5 * s_n), a_1 / 3
-    return np.array([c0, a_b, xb, sl, sr, a_1, float(x[i1]), s_n, a_2, x2, s_n])
+    dx = abs(float(np.median(np.diff(x)))) or 1.0
+    sl = float(np.sqrt(max(np.sum(left * (x - xb) ** 2) / max(left.sum(), 1e-12), (3 * dx) ** 2)))
+    sr = float(np.sqrt(max(np.sum(right * (x - xb) ** 2) / max(right.sum(), 1e-12), (3 * dx) ** 2)))
+    frac = max(np.mean(np.abs(x - xp) > cutw), 0.5)
+    return [float(np.sum(w) * dx / frac), xb, sl, sr]
 
 
-def fit(x, y, start=None, asym=True, same_width=True, weighted=True):
+def _spike_window(z, i1, dx):
+    """Half width (px) of the spike region: grows until the data is back near the pedestal level
+    found just outside it."""
+    n = len(z)
+    for W in range(3, 40):
+        lo, hi = max(i1 - W, 0), min(i1 + W, n - 1)
+        out_l = np.median(z[max(lo - 15, 0):lo]) if lo > 0 else 0.0
+        out_r = np.median(z[hi + 1:hi + 16]) if hi < n - 1 else 0.0
+        if z[lo] <= 1.3 * max(out_l, 0) + 0.02 * z[i1] and z[hi] <= 1.3 * max(out_r, 0) + 0.02 * z[i1]:
+            return W * dx
+    return 40 * dx
+
+
+def fit(x, y, start=None, asym=True, gauss_only=False):
     """Fit the mean spectrum.  Returns a dict, or None if there is too little data.
 
-    p, cov            fitted parameters (BROAD / PEAK1 / PEAK2 slices) and their covariance
-    areas, area_err   area of broad, peak 1, peak 2 (peak 1 = the lower x of the two narrow ones)
+    p, cov            parameters (BROAD / PEAK1 / PEAK2 slices, ETA) and covariance
+    areas, area_err   area of broad, peak 1, peak 2 (peak 1 = the lower x of the two spikes)
     frac, frac_err    area fractions (errors from the covariance, by sampling)
     data_area         sum of (data - c0) x pixel width over the window, to compare with sum(areas)
-    start             optional start values (HIREX_START format), tried with starts from the data;
-                      the start with the smallest weighted residual wins
-    asym              False: the pedestal is a symmetric Gaussian (σ_left = σ_right)
-    same_width        True: both narrow spikes have the same σ (the spectrometer resolution); without
-                      it the two overlapping spikes trade width and area and the split is unstable
+    start             optional start values (HIREX_START format), tried as one more start
+    asym              False: symmetric pedestal;  gauss_only: spikes are pure Gaussians (η = 0)
     """
     from scipy.optimize import curve_fit
 
@@ -139,72 +131,91 @@ def fit(x, y, start=None, asym=True, same_width=True, weighted=True):
         x, y = x[::-1], y[::-1]
     dx = float(np.median(np.diff(x)))
     span = float(x[-1] - x[0])
-    g = _guess(x, y)
-    edge = max(3, len(x) // 20)
-    noise2 = max(float(np.var(np.r_[y[:edge], y[-edge:]])), 1e-6 * float(np.nanmax(np.abs(y))) ** 2, 1e-12)
-    x1, s_n = g[6], g[7]
-    starts = [g]
+    n = len(x)
+    edge = max(3, n // 20)
+    c0 = float(np.nanmedian(np.r_[y[:edge], y[-edge:]]))
+    z = y - c0
+    i1 = int(np.argmax(z))
+    xp = float(x[i1])
+    W = _spike_window(z, i1, dx)
+    out = np.abs(x - xp) > W
+
+    # (1) pedestal without the spikes
+    ped0 = _pedestal_guess(x, y, c0, xp, W)
+    fp = (lambda xx, c, a, x0, sl, sr: c + split_gauss(xx, a, x0, sl, sr))
+    blo, bhi = [-np.inf, 0, x[0], 2 * dx, 2 * dx], [np.inf, np.inf, x[-1], span, span]
+    try:
+        pp, _ = curve_fit(fp, x[out], y[out], p0=np.clip([c0] + ped0, np.array(blo) + 1e-9, np.array(bhi) - 1e-9),
+                          bounds=(blo, bhi), max_nfev=3000) if out.sum() > 8 else (np.r_[c0, ped0], None)
+    except (RuntimeError, ValueError):
+        pp = np.r_[c0, ped0]
+    if not asym:
+        pp[3] = pp[4] = 0.5 * (pp[3] + pp[4])
+    # (2) spikes on the rest: the two highest local maxima in the spike region
+    m = ~out
+    xm, rm = x[m], y[m] - fp(x[m], *pp)
+    loc = [i for i in range(1, len(rm) - 1) if rm[i] >= rm[i - 1] and rm[i] >= rm[i + 1]]
+    loc = sorted(loc, key=lambda i: -rm[i])
+    ia = loc[0] if loc else int(np.argmax(rm))
+    s0 = max(0.7 * dx, dx / 2)
+    cand2 = [xm[i] for i in loc[1:3]] + [xm[ia] + k * dx for k in (-3, -2, -1.5, 1.5, 2, 3)]
+    eta0 = 0.0 if gauss_only else 0.5
+    starts = []
+    for x2 in cand2:
+        h2 = max(float(np.interp(x2, xm, rm)), 0.1 * rm[ia])
+        starts.append(np.r_[pp, rm[ia] * s0 * SQ2PI, xm[ia], s0, h2 * s0 * SQ2PI, x2, s0, eta0])
     if start is not None:
         q = start_params(start)
         if x[0] <= q[6] <= x[-1] and x[0] <= q[9] <= x[-1]:
-            starts.insert(0, q)
-            x1 = q[6]
-    win = max(15 * s_n, 10 * dx)
-    lo = np.array([-np.inf, 0, x[0], 2 * dx, 2 * dx, 0, x1 - win, dx / 4, 0, x1 - win, dx / 4])
-    hi = np.array([np.inf, np.inf, x[-1], span, span, np.inf, x1 + win, win, np.inf, x1 + win, win])
-    eps = 1e-6 * max(span, 1.0)
+            if gauss_only:
+                q[ETA] = 0.0
+            starts.append(q)
 
-    def clip(q):
-        return np.minimum(np.maximum(q, np.where(np.isfinite(lo), lo + eps, q)),
-                          np.where(np.isfinite(hi), hi - eps, q))
-
-    for k in (-4, -3, -2, -1.5, -1, 1, 1.5, 2, 3, 4):     # the twin peak can sit on either side
-        q = g.copy()
-        q[9], q[10], q[7] = x1 + k * max(s_n, dx), max(s_n / 2, dx / 2), max(s_n / 1.5, dx / 2)
-        q[8] = q[5] / 2
-        starts.append(q)
-
-    # tied parameters: σ_right = σ_left (symmetric pedestal), σ_2 = σ_1 (same width for the twin spikes)
-    free = [i for i in range(11) if not ((not asym and i == 4) or (same_width and i == 10))]
+    lo = np.array([-np.inf, 0, x[0], 2 * dx, 2 * dx, 0, xp - W, dx / 5, 0, xp - W, dx / 5, 0.0])
+    hi = np.array([np.inf, np.inf, x[-1], span, span, np.inf, xp + W, W, np.inf, xp + W, W, 1.0])
+    free = [i for i in range(NPAR) if not ((not asym and i == 4) or (gauss_only and i == ETA))]
 
     def expand(r):
-        q = np.empty(11)
+        q = np.zeros(NPAR)
         q[free] = r
         if not asym:
             q[4] = q[3]
-        if same_width:
-            q[10] = q[7]
+        if gauss_only:
+            q[ETA] = 0.0
         return q
 
     def f(xx, *r):
         return model(xx, expand(np.asarray(r)), dx)
 
+    eps = 1e-6 * max(span, 1.0)
+
+    def clip(q):
+        q = np.minimum(np.maximum(q, np.where(np.isfinite(lo), lo + eps, q)), np.where(np.isfinite(hi), hi - eps, q))
+        q[ETA] = min(max(q[ETA], 0.0), 1.0)
+        return q
+
     best = None
     for q in starts:
-        sig = np.sqrt(np.clip(y - q[0], 0, None) + noise2) if weighted else None
         try:
-            r, c = curve_fit(f, x, y, p0=clip(q)[free], bounds=(lo[free], hi[free]), sigma=sig,
-                             max_nfev=3000, x_scale="jac")
+            r, c = curve_fit(f, x, y, p0=clip(q)[free], bounds=(lo[free], hi[free]), max_nfev=4000, x_scale="jac")
         except (RuntimeError, ValueError) as e:
             _last_error[0] = str(e)
             continue
         p_ = expand(r)
-        res_w = (y - model(x, p_, dx)) / (sig if sig is not None else 1)
-        chi = float(np.sum(res_w ** 2))
+        chi = float(np.sum((y - model(x, p_, dx)) ** 2))
         if best is None or chi < best[0]:
             best = (chi, p_, c)
     if best is None:
         return None
     _, p, c = best
-    cov = np.zeros((11, 11))
+    cov = np.zeros((NPAR, NPAR))
     if np.all(np.isfinite(c)):
         cov[np.ix_(free, free)] = c
-        for tied, src in ((4, 3), (10, 7)):
-            if tied not in free:
-                cov[tied, :], cov[:, tied] = cov[src, :], cov[:, src]
-                cov[tied, tied] = cov[src, src]
+        if not asym:
+            cov[4, :], cov[:, 4] = cov[3, :], cov[:, 3]
+            cov[4, 4] = cov[3, 3]
     if p[6] > p[9]:                                         # peak 1 = the lower x
-        sw = np.r_[0:5, 8:11, 5:8]
+        sw = np.r_[0:5, 8:11, 5:8, 11]
         p, cov = p[sw], cov[np.ix_(sw, sw)]
     areas = p[AREAS]
     area_err = np.sqrt(np.clip(np.diag(cov)[AREAS], 0, None))
@@ -220,7 +231,7 @@ def fit(x, y, start=None, asym=True, same_width=True, weighted=True):
     resid = y - model(x, p, dx)
     return dict(p=p, cov=cov, areas=areas, area_err=area_err, frac=frac, frac_err=frac_err,
                 data_area=float(np.sum(y - p[0]) * dx), rms=float(np.sqrt(np.mean(resid ** 2))),
-                x=x, dx=dx, asym=asym, same_width=same_width)
+                x=x, dx=dx, asym=asym, gauss_only=gauss_only, window=W)
 
 
 def describe(p, k):
@@ -229,7 +240,7 @@ def describe(p, k):
         _, x0, sl, sr = p[BROAD]
         return x0, (f"σ {sl:.3g}" if np.isclose(sl, sr) else f"σ left {sl:.3g} / right {sr:.3g}")
     _, x0, s = p[(PEAK1, PEAK2)[k - 1]]
-    return x0, f"σ {s:.3g}"
+    return x0, f"FWHM {2.3548 * s:.3g}"
 
 
 def split_energy(res, xgm):
