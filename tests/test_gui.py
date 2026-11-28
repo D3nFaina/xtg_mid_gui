@@ -461,5 +461,7 @@ def test_hirex_fit_and_xgm_11456():
     w.load([101, 102])
     w._draw_spec()
     assert w.cb_specfit.isChecked() and "µJ" in w.lbl_specfit.text() and "peak 2" in w.lbl_specfit.text()
-    assert w.xgm_plots and "XGM shot by shot" in w.xgm_plots[1].titleLabel.text
+    ps, hist, xgm, vs = w.spec_plots["hirex"]
+    assert w.xgm_plots is None and "XGM shot by shot" in xgm.titleLabel.text and "vs XGM" in vs.titleLabel.text
+    assert "Integral distribution" in hist.titleLabel.text
     w.close()

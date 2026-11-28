@@ -1254,7 +1254,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                    "(e.g. the seed line).")
         v.addWidget(_label(txt, "muted"))
         row = QtWidgets.QHBoxLayout()
-        self.cb_specfit = QtWidgets.QCheckBox("fit mean spectrum: zero line + broad + 2 narrow Gaussians")
+        self.cb_specfit = QtWidgets.QCheckBox("fit mean spectrum: zero line + broad pedestal + 2 narrow Gaussians")
         self.cb_specfit.setChecked(self.spec_mode() != "monitors")
         self.cb_specfit.setToolTip(
             "Fitted inside the shaded band. Each Gaussian's area is its share of the spectrum above the zero\n"
@@ -1262,6 +1262,13 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             "energy (kept shots) is split between the components in proportion to their areas.")
         self.cb_specfit.toggled.connect(lambda *_: self._draw_spec())
         row.addWidget(self.cb_specfit)
+        self.cb_specasym = QtWidgets.QCheckBox("asymmetric pedestal (σ left / right)")
+        self.cb_specasym.setChecked(True)
+        self.cb_specasym.setToolTip("The HIREX pedestal rises faster than it falls: a split Gaussian (one centre,\n"
+                                    "σ left and σ right) fits it; untick for a plain Gaussian. The two spikes\n"
+                                    "share one σ (spectrometer resolution).")
+        self.cb_specasym.toggled.connect(lambda *_: self._draw_spec())
+        row.addWidget(self.cb_specasym)
         row.addStretch(1)
         v.addLayout(row)
         self.lbl_specfit = _label("", "muted")
@@ -1287,13 +1294,13 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             self.spec_windows[name] = None
             if mon:
                 cols = ("Distribution", "vs shot number", "vs XGM")
-            else:
-                cols = ("Integral", "Pump diode", "Probe diode")
+            else:                                         # 11456: mean + fit | integral; XGM | integral vs XGM
+                cols = ("Integral distribution", "XGM shot by shot", "Integral vs XGM")
             self.spec_plots[name] = (ps,) + tuple(
                 theme.style_plot(g.addPlot(row=r0 + cells[c + 1][0], col=cells[c + 1][1]), t, None, None)
                 for c, t in enumerate(cols))
         self.xgm_plots = None
-        if self.cfg.xgm.source:
+        if self.cfg.xgm.source and mon:
             r = len(self.cfg.spectrometers) * (1 if mon else 2)
             names = (("XGM distribution", "XGM vs shot number", "Pump vs probe")
                      if mon else ("XGM distribution", "XGM vs shot number", "Pump diode vs XGM", "Probe diode vs XGM"))
@@ -2386,13 +2393,19 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                 else:
                     theme.set_title(p3, "no XGM data")
             else:
-                self._hist(p1, integ, theme.neutral(), "Integral" if win is None else f"Integral {what[9:]}", what)
-                for p in (p2, p3):
-                    p.setLabel("bottom", what)
-                self._scatter(p2, integ, pump, np.tile(theme.PUMP + (130,), (len(integ), 1)), "Pump diode", profile=True)
-                self._scatter(p3, integ, probe, np.tile(theme.PROBE + (130,), (len(integ), 1)), "Probe diode", profile=True)
-                p2.setLabel("left", "pump diode")
-                p3.setLabel("left", "probe diode")
+                self._hist(p1, integ, theme.neutral(), "Integral distribution" if win is None
+                           else f"Integral distribution {what[9:]}", what)
+                if np.isfinite(xgm_all).any():
+                    fin = xgm_all[np.isfinite(xgm_all)]
+                    self._trace(p2, self.xgm_values, theme.neutral(),
+                                f"XGM shot by shot (mean {fin.mean():.4g}, std {fin.std():.3g} µJ)", "XGM (µJ)")
+                    self._scatter(p3, xgm_all, integ, np.tile(theme.PUMP + (130,), (len(integ), 1)),
+                                  f"{label.split(' ')[0]} {what} vs XGM", profile=True)
+                    p3.setLabel("bottom", "XGM (µJ)")
+                    p3.setLabel("left", what)
+                else:
+                    theme.set_title(p2, "no XGM data" if self.cfg.xgm.source else "no XGM source configured")
+                    theme.set_title(p3, "no XGM data")
         self._draw_xgm(xgm_all)
         self.lbl_specfit.setText(self._specfit_text(fits) if self.cb_specfit.isChecked() else "")
 
@@ -2409,10 +2422,10 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         win = self.spec_windows.get(name)
         i0, i1 = win if win is not None else (0, len(axis))
         x, y = np.asarray(axis[i0:i1], float), np.asarray(mean[i0:i1], float)
-        key = ("specfit", name, hash(y.tobytes()), hash(x.tobytes()))
+        key = ("specfit", name, hash(y.tobytes()), hash(x.tobytes()), self.cb_specasym.isChecked())
         if key not in self._cache:
             start = specfit.HIREX_START if "hirex" in name.lower() else None
-            self._cache[key] = specfit.fit(x, y, start=start)
+            self._cache[key] = specfit.fit(x, y, start=start, asym=self.cb_specasym.isChecked())
         res = self._cache[key]
         if res is None:
             return None
@@ -2421,10 +2434,9 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         xf = np.linspace(xs[0], xs[-1], max(4 * len(xs), 2000))
         ps.plot(xs[[0, -1]], [p[0], p[0]], pen=pg.mkPen(theme.neutral(150), width=1, style=QtCore.Qt.DashLine),
                 name="zero line")
-        for k, (nm, col) in enumerate(zip(specfit.NAMES, self.SPECFIT_COLORS)):
-            ps.plot(xf, p[0] + specfit.gauss(xf, *p[1 + 3 * k:4 + 3 * k]),
-                    pen=pg.mkPen(col, width=1.5, style=QtCore.Qt.DashLine), name=nm)
-        ps.plot(xf, specfit.model(xf, p), pen=pg.mkPen((91, 140, 255), width=1.5), name="fit")
+        for comp, nm, col in zip(specfit.components(xf, p, res["dx"]), specfit.NAMES, self.SPECFIT_COLORS):
+            ps.plot(xf, p[0] + comp, pen=pg.mkPen(col, width=1.5, style=QtCore.Qt.DashLine), name=nm)
+        ps.plot(xf, specfit.model(xf, p, res["dx"]), pen=pg.mkPen((91, 140, 255), width=1.5), name="fit")
         res["xgm"] = specfit.split_energy(res, self.kept_xgm(scans))
         res["label"] = self.cfg.spectrometers[name].label
         res["unit"] = "eV" if self.cfg.spectrometers[name].eV0 is not None and self.cfg.spectrometers[name].dE is not None else "px"
@@ -2447,9 +2459,9 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                 head += "<br>no XGM data: energies not available"
             parts = []
             for k, nm in enumerate(specfit.NAMES):
-                a, x0, sg = p[1 + 3 * k:4 + 3 * k]
+                x0, wtxt = specfit.describe(p, k)
                 t = (f"<span style='color:rgb{self.SPECFIT_COLORS[k]}'>■</span> {nm}: x0 {x0:.5g} {u}, "
-                     f"σ {sg:.3g} {u}, area {100 * res['frac'][k]:.1f} ± {100 * res['frac_err'][k]:.1f} %")
+                     f"{wtxt} {u}, area {100 * res['frac'][k]:.1f} ± {100 * res['frac_err'][k]:.1f} %")
                 if xe is not None:
                     t += f" → <b>{xe['energy'][k]:.4g} ± {xe['energy_err'][k]:.2g} µJ</b>"
                 parts.append(t)
