@@ -1254,7 +1254,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                    "(e.g. the seed line).")
         v.addWidget(_label(txt, "muted"))
         row = QtWidgets.QHBoxLayout()
-        self.cb_specfit = QtWidgets.QCheckBox("fit mean spectrum: zero line + broad pedestal + 2 narrow Gaussians")
+        self.cb_specfit = QtWidgets.QCheckBox("fit mean spectrum: zero line + broad pedestal + 2 spikes")
         self.cb_specfit.setChecked(self.spec_mode() != "monitors")
         self.cb_specfit.setToolTip(
             "Fitted inside the shaded band. Each Gaussian's area is its share of the spectrum above the zero\n"
@@ -1269,6 +1269,11 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                                     "share one σ (spectrometer resolution).")
         self.cb_specasym.toggled.connect(lambda *_: self._draw_spec())
         row.addWidget(self.cb_specasym)
+        self.cb_specgauss = QtWidgets.QCheckBox("Gaussian spikes only")
+        self.cb_specgauss.setToolTip("Spikes are pseudo-Voigt: (1-η) Gaussian + η Lorentzian, same FWHM, η fitted\n"
+                                     "(the HIREX spikes have wings a Gaussian cannot follow). Tick for η = 0.")
+        self.cb_specgauss.toggled.connect(lambda *_: self._draw_spec())
+        row.addWidget(self.cb_specgauss)
         row.addStretch(1)
         v.addLayout(row)
         self.lbl_specfit = _label("", "muted")
@@ -2422,10 +2427,12 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         win = self.spec_windows.get(name)
         i0, i1 = win if win is not None else (0, len(axis))
         x, y = np.asarray(axis[i0:i1], float), np.asarray(mean[i0:i1], float)
-        key = ("specfit", name, hash(y.tobytes()), hash(x.tobytes()), self.cb_specasym.isChecked())
+        key = ("specfit", name, hash(y.tobytes()), hash(x.tobytes()), self.cb_specasym.isChecked(),
+               self.cb_specgauss.isChecked())
         if key not in self._cache:
             start = specfit.HIREX_START if "hirex" in name.lower() else None
-            self._cache[key] = specfit.fit(x, y, start=start, asym=self.cb_specasym.isChecked())
+            self._cache[key] = specfit.fit(x, y, start=start, asym=self.cb_specasym.isChecked(),
+                                              gauss_only=self.cb_specgauss.isChecked())
         res = self._cache[key]
         if res is None:
             return None
@@ -2451,7 +2458,8 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             p, u, xe = res["p"], res["unit"], res["xgm"]
             ratio = res["areas"].sum() / res["data_area"] if res["data_area"] else np.nan
             head = (f"<b>{res['label']}</b> fit (zero line {p[0]:.3g}; sum of areas / data integral above it = "
-                    f"{ratio:.3f}; rms residual {res['rms']:.3g})")
+                    f"{ratio:.3f}; rms residual {res['rms']:.3g}; spike shape η = {p[specfit.ETA]:.2f}, "
+                    f"0 = Gaussian, 1 = Lorentzian)")
             if xe is not None:
                 head += (f"<br>XGM (kept shots): mean <b>{xe['mean']:.4g} µJ</b>, std {xe['std']:.3g}, "
                          f"error of mean {xe['sem']:.2g}, N = {xe['n']}")
