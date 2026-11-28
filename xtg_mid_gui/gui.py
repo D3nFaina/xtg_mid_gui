@@ -20,7 +20,7 @@ from pyqtgraph.Qt import QtCore, QtWidgets
 from . import agipd
 from . import delays as delay_file
 from . import analysis as an
-from . import compute, roidb, runtable, store, theme
+from . import compute, roidb, runtable, specfit, store, theme
 from .backends import ScanData, load_many, make_backend, parse_scans
 from .config import PARAM_PRESETS, PRESET_DIR, PRESETS, Source, SourceConfig, config_for, mask_key_for
 from .fitpage import FitPage
@@ -1253,6 +1253,20 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                    "diodes can be close to 0. Drag the shaded band on a spectrum to integrate only part of it "
                    "(e.g. the seed line).")
         v.addWidget(_label(txt, "muted"))
+        row = QtWidgets.QHBoxLayout()
+        self.cb_specfit = QtWidgets.QCheckBox("fit mean spectrum: zero line + broad + 2 narrow Gaussians")
+        self.cb_specfit.setChecked(self.spec_mode() != "monitors")
+        self.cb_specfit.setToolTip(
+            "Fitted inside the shaded band. Each Gaussian's area is its share of the spectrum above the zero\n"
+            "line; the components are added, so no part of the integral is counted twice. The mean XGM pulse\n"
+            "energy (kept shots) is split between the components in proportion to their areas.")
+        self.cb_specfit.toggled.connect(lambda *_: self._draw_spec())
+        row.addWidget(self.cb_specfit)
+        row.addStretch(1)
+        v.addLayout(row)
+        self.lbl_specfit = _label("", "muted")
+        self.lbl_specfit.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        v.addWidget(self.lbl_specfit)
         g = _glw()
         self.spec_plots, self.spec_regions, self.spec_windows = {}, {}, {}
         mon = self.spec_mode() == "monitors"
@@ -1264,6 +1278,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             where = f"[{sp.frame}, {sp.px[0]}:{sp.px[1]}]" if sp.frame >= 0 else f"[{sp.px[0]}:{sp.px[1]}]"
             ps = theme.style_plot(g.addPlot(row=r0 + cells[0][0], col=cells[0][1]),
                                   f"{sp.label} {where}" if mon else f"{sp.label}: mean spectrum", unit, "counts")
+            ps.addLegend(offset=(-10, 5), labelTextSize='8pt', colCount=5)
             reg = pg.LinearRegionItem(values=(sp.px[0], sp.px[1] - 1), brush=pg.mkBrush(91, 140, 255, 28))
             reg.setZValue(-5)
             reg.sigRegionChangeFinished.connect(lambda *_, n=name: self._spec_region_changed(n))
@@ -2330,6 +2345,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         mon = self.spec_mode() == "monitors"
         xgm_all = self._concat(lambda s: self.xgm_values(s) if self.xgm_values(s) is not None
                                else np.full(self.scans[s].n, np.nan))
+        fits = {}
         for name, (ps, p1, p2, p3) in self.spec_plots.items():
             for p in (p1, p2, p3):
                 p.clear()
@@ -2352,6 +2368,8 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             with np.errstate(invalid="ignore", divide="ignore"):
                 mean = tot[0] / tot[1]
             ps.plot(axis, mean, pen=pg.mkPen(theme.pal()["text"], width=1))
+            if self.cb_specfit.isChecked():
+                fits[name] = self._draw_specfit(ps, name, axis, mean, scans)
             win = self.spec_windows.get(name)
             what = "integral" if win is None else f"integral [{axis[win[0]]:g}, {axis[min(win[1], len(axis)) - 1]:g}]"
             label = self.cfg.spectrometers[name].label
@@ -2363,7 +2381,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                 if np.isfinite(xgm_all).any():
                     self._scatter(p3, xgm_all, integ, np.tile(tuple(col[:3]) + (130,), (len(integ), 1)),
                                   f"{short} vs XGM", profile=True)
-                    p3.setLabel("bottom", "XGM")
+                    p3.setLabel("bottom", "XGM (µJ)")
                     p3.setLabel("left", what)
                 else:
                     theme.set_title(p3, "no XGM data")
@@ -2376,6 +2394,67 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                 p2.setLabel("left", "pump diode")
                 p3.setLabel("left", "probe diode")
         self._draw_xgm(xgm_all)
+        self.lbl_specfit.setText(self._specfit_text(fits) if self.cb_specfit.isChecked() else "")
+
+    SPECFIT_COLORS = ((240, 170, 60), (90, 200, 120), (220, 90, 200))
+
+    def kept_xgm(self, scans):
+        """XGM values (µJ) of the kept shots of these scans."""
+        out = [np.asarray(self.xgm_values(s), float)[self.keep.get(s, np.ones(self.scans[s].n, bool))]
+               for s in scans if self.xgm_values(s) is not None]
+        return np.concatenate(out) if out else np.array([])
+
+    def _draw_specfit(self, ps, name, axis, mean, scans):
+        """Fit the mean spectrum inside the band; draw the zero line, the 3 Gaussians and their sum."""
+        win = self.spec_windows.get(name)
+        i0, i1 = win if win is not None else (0, len(axis))
+        x, y = np.asarray(axis[i0:i1], float), np.asarray(mean[i0:i1], float)
+        key = ("specfit", name, hash(y.tobytes()), hash(x.tobytes()))
+        if key not in self._cache:
+            start = specfit.HIREX_START if "hirex" in name.lower() else None
+            self._cache[key] = specfit.fit(x, y, start=start)
+        res = self._cache[key]
+        if res is None:
+            return None
+        p = res["p"]
+        xs = np.sort(x)
+        xf = np.linspace(xs[0], xs[-1], max(4 * len(xs), 2000))
+        ps.plot(xs[[0, -1]], [p[0], p[0]], pen=pg.mkPen(theme.neutral(150), width=1, style=QtCore.Qt.DashLine),
+                name="zero line")
+        for k, (nm, col) in enumerate(zip(specfit.NAMES, self.SPECFIT_COLORS)):
+            ps.plot(xf, p[0] + specfit.gauss(xf, *p[1 + 3 * k:4 + 3 * k]),
+                    pen=pg.mkPen(col, width=1.5, style=QtCore.Qt.DashLine), name=nm)
+        ps.plot(xf, specfit.model(xf, p), pen=pg.mkPen((91, 140, 255), width=1.5), name="fit")
+        res["xgm"] = specfit.split_energy(res, self.kept_xgm(scans))
+        res["label"] = self.cfg.spectrometers[name].label
+        res["unit"] = "eV" if self.cfg.spectrometers[name].eV0 is not None and self.cfg.spectrometers[name].dE is not None else "px"
+        return res
+
+    def _specfit_text(self, fits):
+        lines = []
+        for name, res in fits.items():
+            if res is None:
+                lines.append(f"<b>{self.cfg.spectrometers[name].label}</b>: fit failed")
+                continue
+            p, u, xe = res["p"], res["unit"], res["xgm"]
+            ratio = res["areas"].sum() / res["data_area"] if res["data_area"] else np.nan
+            head = (f"<b>{res['label']}</b> fit (zero line {p[0]:.3g}; sum of areas / data integral above it = "
+                    f"{ratio:.3f}; rms residual {res['rms']:.3g})")
+            if xe is not None:
+                head += (f"<br>XGM (kept shots): mean <b>{xe['mean']:.4g} µJ</b>, std {xe['std']:.3g}, "
+                         f"error of mean {xe['sem']:.2g}, N = {xe['n']}")
+            else:
+                head += "<br>no XGM data: energies not available"
+            parts = []
+            for k, nm in enumerate(specfit.NAMES):
+                a, x0, sg = p[1 + 3 * k:4 + 3 * k]
+                t = (f"<span style='color:rgb{self.SPECFIT_COLORS[k]}'>■</span> {nm}: x0 {x0:.5g} {u}, "
+                     f"σ {sg:.3g} {u}, area {100 * res['frac'][k]:.1f} ± {100 * res['frac_err'][k]:.1f} %")
+                if xe is not None:
+                    t += f" → <b>{xe['energy'][k]:.4g} ± {xe['energy_err'][k]:.2g} µJ</b>"
+                parts.append(t)
+            lines.append(head + "<br>" + "<br>".join(parts))
+        return "<br>".join(lines)
 
     def _draw_xgm(self, xgm_all):
         if not self.xgm_plots:
@@ -2386,8 +2465,10 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             theme.set_title(self.xgm_plots[0], "no XGM data in these scans")
             return
         c = theme.neutral()
-        self._hist(self.xgm_plots[0], xgm_all, c, "XGM distribution", "XGM")
-        self._trace(self.xgm_plots[1], self.xgm_values, c, "XGM vs shot", "XGM")
+        fin = xgm_all[np.isfinite(xgm_all)]
+        self._hist(self.xgm_plots[0], xgm_all, c,
+                   f"XGM distribution (mean {fin.mean():.4g}, std {fin.std():.3g} µJ)", "XGM (µJ)")
+        self._trace(self.xgm_plots[1], self.xgm_values, c, "XGM shot by shot", "XGM (µJ)")
         pump = self._concat(lambda s: self.inten(s, "pump"))
         probe = self._concat(lambda s: self.inten(s, "probe"))
         if self.spec_mode() == "monitors":
@@ -2401,7 +2482,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             for p, y, col, name in ((self.xgm_plots[2], pump, theme.PUMP, "Pump diode"),
                                     (self.xgm_plots[3], probe, theme.PROBE, "Probe diode")):
                 self._scatter(p, xgm_all, y, np.tile(col + (130,), (len(y), 1)), f"{name} vs XGM", profile=True)
-                p.setLabel("bottom", "XGM")
+                p.setLabel("bottom", "XGM (µJ)")
                 p.setLabel("left", name.lower())
 
     def _draw_diode_trace(self):
