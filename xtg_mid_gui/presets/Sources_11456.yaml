@@ -62,6 +62,15 @@ spectrometers:
     dE: null
     mask_key: data.mask
 
+# gas monitor: pulse energy in µJ, one value per train (slow DOOCS property)
+xgm:
+  source: SA2_XTD1_XGM/XGM/DOOCS
+  key: pulseEnergy.photonFlux
+  pulses: all
+  reduce: mean
+  scale: 1.0
+  offset: 0.0
+
 crl_enabled: false
 crl_pump_x:
   source: PLACEHOLDER_MID_OPT_CRL/BPM/PUMP:output

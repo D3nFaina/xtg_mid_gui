@@ -450,3 +450,16 @@ def test_log_on_top_threshold_and_runs_table(win):
     win.write_runtable()
     t = runtable.load(win.cfg.proposal)
     assert set(win.scans) <= set(t) and all(t[s]["rois"] for s in win.scans)
+
+
+def test_hirex_fit_and_xgm_11456():
+    from xtg_mid_gui.config import config_for
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
+    cfg = config_for("11456")
+    assert cfg.xgm.source == "SA2_XTD1_XGM/XGM/DOOCS" and cfg.xgm.key == "pulseEnergy.photonFlux"
+    w = XTGMidWindow(cfg, sim_kw=dict(n_shots=40))
+    w.load([101, 102])
+    w._draw_spec()
+    assert w.cb_specfit.isChecked() and "µJ" in w.lbl_specfit.text() and "peak 2" in w.lbl_specfit.text()
+    assert w.xgm_plots and "XGM shot by shot" in w.xgm_plots[1].titleLabel.text
+    w.close()
