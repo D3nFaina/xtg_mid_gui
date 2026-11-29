@@ -100,6 +100,10 @@ def register_widget(w):
     return w
 
 
+def restyle_plot(p):
+    _style(p)
+
+
 def style_plot(p: pg.PlotItem, title=None, x=None, y=None):
     p._xtg = dict(title=title, x=x, y=y)
     if p not in _plots:
@@ -123,8 +127,16 @@ def _style(p):
     p.showGrid(x=True, y=True, alpha=0.15)
     if p.legend is not None:
         p.legend.setLabelTextColor(c["text"])
-        p.legend.setBrush(pg.mkBrush(c["panel"] + "cc"))
-        p.legend.setPen(pg.mkPen(c["border"]))
+        small = meta.get("small_legend")                 # compact, see-through legend (Parameter scan)
+        p.legend.setBrush(pg.mkBrush(c["panel"] + ("55" if small else "cc")))
+        p.legend.setPen(pg.mkPen(c["border"] + ("88" if small else "")))
+        if small:
+            p.legend.setLabelTextSize("7.5pt")
+            p.legend.layout.setVerticalSpacing(-6)
+            p.legend.layout.setHorizontalSpacing(4)
+            for sample, label in p.legend.items:
+                label.setText(label.text, size="7.5pt", color=c["text"])
+                sample.setFixedWidth(16)
 
 
 def _no_si_prefix(axis):
