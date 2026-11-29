@@ -118,3 +118,24 @@ def test_roi_profiles_page():
     names = [c.name() for c in w.pf_x.listDataItems()]
     assert {"data", "background", "Gaussian fit"} <= set(names)
     w.close()
+
+
+def test_roi_profiles_roi_follows_the_detector_both_ways():
+    pytest.importorskip("pyqtgraph")
+    from pyqtgraph.Qt import QtCore, QtWidgets
+    from xtg_mid_gui.gui import XTGMidWindow
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
+    w = XTGMidWindow(sim_kw=dict(n_shots=20))
+    w.load([101])
+    w.tabs.setCurrentIndex(w.prof_tab)
+    w.cmb_prof.setCurrentText("TG +1")
+    roi = next(k[2] for k in w.signal_keys() if k[0] == "TG +1")
+    w.pf_roi.setPos(w.pf_roi.pos() + QtCore.QPointF(3, 2))          # drag on the profiles page
+    assert abs(roi.geometry()[0] - w.pf_roi.getState()["pos"][0] - roi.geometry()[2]) < 1e-6
+    w.recompute()
+    x0 = roi.geometry()[0]
+    roi.item.setPos(roi.item.pos() + QtCore.QPointF(-4, 0))          # drag on the detector
+    w.recompute()
+    st = w.pf_roi.getState()
+    assert abs(st["pos"][0] + st["size"][0] / 2 - (x0 - 4)) < 1e-6
+    w.close()
