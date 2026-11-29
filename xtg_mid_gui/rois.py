@@ -26,6 +26,43 @@ GENERIC = [(f"ROI {i + 1}", 0.5, (i + 1) / 5, 0.12, 0.07, i == 3) for i in range
 SHAPES = ("ellipse", "rectangle")
 
 
+# ROI outline: three layers, white under black under the ROI colour, so it shows on any image
+OUTLINE = ((255, 255, 255), 2.0), ((0, 0, 0), 1.4), (None, 0.8)     # (colour, None = ROI colour), px
+
+
+def _layers(item, p, draw):
+    """Draw the outline with draw() once per layer (hovered: the hover pen alone)."""
+    if item.currentPen is not item.pen:
+        p.setPen(item.currentPen)
+        draw()
+        return
+    for color, width in OUTLINE:
+        pen = QtGui.QPen(item.pen)
+        pen.setColor(item.pen.color() if color is None else QtGui.QColor(*color))
+        pen.setWidthF(width)
+        pen.setCosmetic(True)
+        p.setPen(pen)
+        draw()
+
+
+class LayeredEllipseROI(pg.EllipseROI):
+    def paint(self, p, opt, widget):
+        r = self.boundingRect()
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, self._antialias)
+        p.scale(r.width(), r.height())
+        r = QtCore.QRectF(r.x() / r.width(), r.y() / r.height(), 1, 1)
+        _layers(self, p, lambda: p.drawEllipse(r))
+
+
+class LayeredROI(pg.ROI):
+    def paint(self, p, opt, widget):
+        r = QtCore.QRectF(0, 0, self.state['size'][0], self.state['size'][1]).normalized()
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, self._antialias)
+        p.translate(r.left(), r.top())
+        p.scale(r.width(), r.height())
+        _layers(self, p, lambda: p.drawRect(QtCore.QRectF(0, 0, 1, 1)))
+
+
 class RoiSpec(QtCore.QObject):
     """One ROI, elliptical (default) or rectangular: movable, resizable and
     rotatable with the mouse.  Each ROI has its own shape."""
@@ -47,9 +84,9 @@ class RoiSpec(QtCore.QObject):
         pos = (cx - (rx * math.cos(a) - ry * math.sin(a)), cy - (rx * math.sin(a) + ry * math.cos(a)))
         kw = dict(pen=self._pen(), hoverPen=pg.mkPen((255, 255, 255), width=2), angle=angle)
         if self.shape == "ellipse":
-            item = pg.EllipseROI(pos, (2 * rx, 2 * ry), **kw)
+            item = LayeredEllipseROI(pos, (2 * rx, 2 * ry), **kw)
         else:
-            item = pg.ROI(pos, (2 * rx, 2 * ry), **kw)
+            item = LayeredROI(pos, (2 * rx, 2 * ry), **kw)
             item.addScaleHandle([1, 1], [0, 0])
             item.addScaleHandle([0, 0], [1, 1])
             item.addScaleHandle([1, 0.5], [0, 0.5])
