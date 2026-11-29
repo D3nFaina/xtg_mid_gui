@@ -242,7 +242,8 @@ class SourceConfig:
 # ---------------------------------------------------------------- in-run parameter presets
 # From the p7016 notebooks (rocking_MID.ipynb): label -> (source, key, unit)
 PARAM_PRESETS = {
-    "phi, sample rotation (motor T3)": ("MID_EXP_UPP/MDL/DATA_SELECTOR_1", "midExpUppMotorT3.actualPosition", "deg"),
+    "phi, sample rotation (p11456, goniometer PHI_RX)": ("MID_EXP_GON/MOTOR/PHI_RX", "actualPosition", "deg"),
+    "phi, sample rotation (p7016, motor T3)": ("MID_EXP_UPP/MDL/DATA_SELECTOR_1", "midExpUppMotorT3.actualPosition", "deg"),
     "motor T2 (theta?)": ("MID_EXP_UPP/MDL/DATA_SELECTOR_1", "midExpUppMotorT2.actualPosition", ""),
     "sample temperature (Cobra gas)": ("MID_EXP_UPP/MDL/DATA_SELECTOR_2",
                                        "midSaeCryoCryoCobra800.statusNode_gasTemp.value", "K"),

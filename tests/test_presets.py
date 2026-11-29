@@ -334,3 +334,10 @@ def test_mask_read_once_for_the_experiment(monkeypatch):
     cfg.mask_per_train = True                                       # every frame: reads the (now missing) mask
     d3 = ExtraDataBackend(cfg).load_scan(44)
     assert np.allclose(d3.pump, 100, atol=1)
+
+
+def test_11456_phi_is_the_goniometer():
+    from xtg_mid_gui.config import PARAM_PRESETS, config_for
+    cfg = config_for("11456")
+    assert (cfg.param.source, cfg.param.key) == ("MID_EXP_GON/MOTOR/PHI_RX", "actualPosition")
+    assert PARAM_PRESETS["phi, sample rotation (p11456, goniometer PHI_RX)"][:2] == (cfg.param.source, cfg.param.key)
