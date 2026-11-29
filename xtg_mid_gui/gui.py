@@ -1164,6 +1164,20 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                 dash = det != first_det
                 self._curve(self.pp_norm, *self._param_points(x, sig, nrm)[:3], roi.color, label, dash)
                 self._curve(self.pp_raw, *self._param_points(x, sig, None)[:3], roi.color, label, dash)
+            multi = len([d for d in self.views if self.cfg.active(d)]) > 1
+            for det, view in self.views.items():                 # background ROIs, as on the delay page
+                if not self.cfg.active(det):
+                    continue
+                for roi in view.panel.rois:
+                    if not (roi.background and roi.enabled):
+                        continue
+                    label = f"bkg: {roi.name}" + (
+                        f" [{self.cfg.detectors[det].label.replace('Jung_', '')}]" if multi else "")
+                    sig = self._concat_over(use, lambda s, d=det, r=roi: self._roi_values(d, s, r, ()))
+                    self._curve(self.pp_norm, *self._param_points(x, sig, nrm)[:3], roi.color, label,
+                                style=QtCore.Qt.DotLine)
+                    self._curve(self.pp_raw, *self._param_points(x, sig, None)[:3], roi.color, label,
+                                style=QtCore.Qt.DotLine)
         elif sel is not None:
             _, det, roi = sel
             bkg = self.bkg_geoms(det)
@@ -1193,9 +1207,37 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                           with_r=False)
         for p in plots:
             p.enableAutoRange()
+        for p in (self.pp_norm, self.pp_raw):
+            p._include_zero = True
+            p.addItem(pg.InfiniteLine(0, angle=0, pen=pg.mkPen(theme.neutral(140), width=1,
+                                                              style=QtCore.Qt.DashLine)))
+        self._link_param_hidden()
         n = np.arange(x.size)
         self.pp_trace.plot(n, x, pen=None, symbol="o", symbolSize=3, symbolPen=None,
                            symbolBrush=pg.mkBrush(theme.neutral(160)))
+
+    def _link_param_hidden(self):
+        """A trace hidden in the normalised plot (legend click) is hidden in the background-subtracted
+        plot too; the choice is kept when the page is redrawn."""
+        hidden = self.__dict__.setdefault("_param_hidden", set())
+        raw = {it.name(): it for it in self.pp_raw.listDataItems() if it.name()}
+        for it in self.pp_norm.listDataItems():
+            nm = it.name()
+            if not nm:
+                continue
+            other = raw.get(nm)
+
+            def sync(it=it, nm=nm, other=other):
+                (hidden.discard if it.isVisible() else hidden.add)(nm)
+                if other is not None and other.isVisible() != it.isVisible():
+                    other.setVisible(it.isVisible())
+            it.visibleChanged.connect(sync)
+            if nm in hidden:
+                it.setVisible(False)
+                if other is not None:
+                    other.setVisible(False)
+        for p in (self.pp_norm, self.pp_raw):
+            self.rescale_y(p)
 
     def _concat_over(self, scans, fn):
         if not scans:
@@ -2167,6 +2209,8 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         if not ok.any():
             return
         a, b = float(lo[ok].min()), float(hi[ok].max())
+        if getattr(p, "_include_zero", False):              # keep the zero line in view
+            a, b = min(a, 0.0), max(b, 0.0)
         if b <= a:
             a, b = a - 0.5, b + 0.5
         p.getViewBox().setYRange(a, b, padding=0.05)
