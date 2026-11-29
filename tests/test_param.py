@@ -58,6 +58,28 @@ def test_extra_data_reads_param(monkeypatch):
     assert be.load_scan(42).param is None                      # a wrong name does not lose the run
 
 
+def test_phase_mask_rot_preset_reads_the_smarpod_rx_axis(monkeypatch):
+    """The SmarPod RX preset reads the motor even if its key is spelled differently in the run."""
+    from xtg_mid_gui.config import PARAM_PRESETS
+    from test_presets import _ByIndex, _ById, _KD, _fake_run
+    src, key, unit = PARAM_PRESETS["phase mask rot (p11456, SmarPod RX)"]
+    assert src == "MID_EXP_SMARACT/SMARPOD_70_1" and unit == "deg"
+    values = np.array([0.0, 0, 0.2, 0.2, 0.4, 0.4])
+    for run_key in (key, "actualPosition.rx", "actualPositionRX"):
+        run = _fake_run()
+        run.keys[(src, run_key)] = _KD(np.arange(1000, 1006), values)
+        run.keys[(src, "rx.targetPosition")] = _KD(np.arange(1000, 1006), values * 0 + 9)
+        run.keys[(src, "ry.actualPosition")] = _KD(np.arange(1000, 1006), values * 0 + 7)
+        monkeypatch.setitem(sys.modules, "extra_data",
+                            types.SimpleNamespace(open_run=lambda *a, **k: run, by_index=_ByIndex(), by_id=_ById()))
+        cfg = config_for("7016")                          # the fake run has the 7016 sources
+        cfg.param, cfg.param_enabled = Source(src, key), True
+        be = ExtraDataBackend(cfg)
+        d = be.load_scan(42)
+        assert np.allclose(d.param, values), run_key
+        assert np.allclose(be.load_param(42, d.train), values)
+
+
 # ---------------------------------------------------------------- GUI
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
