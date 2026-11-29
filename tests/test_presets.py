@@ -115,6 +115,9 @@ class _Run:
             raise KeyError(sk)
         return self.keys[sk]
 
+    def keys_for_source(self, source):
+        return {k for s, k in self.keys if s == source}
+
     def select_trains(self, sel):
         return self
 

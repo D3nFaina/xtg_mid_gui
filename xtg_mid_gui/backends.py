@@ -347,6 +347,28 @@ def per_train_mean(tids, arr):
     return u, mean.astype(arr.dtype if arr.dtype.kind == "f" else np.float64)
 
 
+def param_data(run, src):
+    """run[source, key] for the scanned parameter.  If that key is not in the run, the one
+    key of the source that contains every dot-separated part of it (any order, any letter
+    case) is used instead: "rx.actualPosition" also finds "actualPosition.rx" or
+    "actualPositionRX", for motors whose exact key name is not known yet."""
+    try:
+        return run[src.source, src.key]
+    except Exception as err:
+        try:
+            keys = run.keys_for_source(src.source)
+        except Exception:
+            raise err
+        parts = [p.lower() for p in src.key.split(".") if p]
+        names = sorted({k[:-6] if k.endswith(".value") else k for k in keys if not k.endswith(".timestamp")})
+        hits = [k for k in names if all(p in k.lower() for p in parts)]
+        if len(hits) != 1:
+            raise KeyError(f"{src.source}: no key {src.key!r}"
+                           + (f" (several fit: {', '.join(hits)})" if hits else "")) from err
+        print(f"[param] {src.source}: key {src.key!r} not in the run, using {hits[0]!r}")
+        return run[src.source, hits[0]]
+
+
 class ExtraDataBackend(Backend):
     """Processed run files on Maxwell.  Scan number = run number."""
     name = "extra_data"
@@ -358,7 +380,7 @@ class ExtraDataBackend(Backend):
         if trains is None or not cfg.param.source:
             return None
         run = ex.open_run(cfg.proposal, scan, data=cfg.data)
-        kd = run[cfg.param.source, cfg.param.key]
+        kd = param_data(run, cfg.param)
         t, a = per_train_mean(kd.train_id_coordinates(), reduce_pulses(kd.ndarray(), cfg.param))
         return match_trains(t, a, trains)
 
@@ -448,7 +470,7 @@ class ExtraDataBackend(Backend):
             if not src.source:
                 return None
             try:
-                kd = run[src.source, src.key]
+                kd = param_data(run, src) if src is cfg.param else run[src.source, src.key]
             except Exception:
                 if optional:
                     return None
