@@ -75,6 +75,20 @@ def _spin(lo, hi, val, step, dec=2):
     return s
 
 
+def _scroll(page, vertical=True):
+    """Page inside a frameless scroll area: its minimum size no longer sets the window's, so
+    the window never grows past the screen; scroll bars appear only when it does not fit."""
+    sa = QtWidgets.QScrollArea()
+    sa.setWidgetResizable(True)
+    sa.setFrameShape(QtWidgets.QFrame.NoFrame)
+    sa.setWidget(page)
+    if not vertical:
+        sa.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        sa.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
+        sa.setFixedHeight(page.sizeHint().height() + sa.horizontalScrollBar().sizeHint().height() // 2 + 2)
+    return sa
+
+
 def _glw():
     return theme.register_widget(pg.GraphicsLayoutWidget())
 
@@ -321,25 +335,27 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         self.setCentralWidget(root)
         outer = QtWidgets.QVBoxLayout(root)
         outer.setContentsMargins(10, 8, 10, 6)
-        outer.addLayout(self._build_header())
+        head = QtWidgets.QWidget()
+        head.setLayout(self._build_header())
+        outer.addWidget(_scroll(head, vertical=False))     # a narrow screen scrolls the header, never widens the window
         split = self.main_split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         self.sidebar = self._build_sidebar()
         split.addWidget(self.sidebar)
         self.tabs = QtWidgets.QTabWidget()
-        self.tabs.addTab(self._build_detectors(), "Detectors && ROIs")
-        self.tabs.addTab(self._build_delay(), "Delay series")
-        self.tabs.addTab(self._build_corr(), "Correlations")
-        self.tabs.addTab(self._build_spec(), "Spectrometers && XGM" if self.spec_mode() == "monitors" else
+        self.tabs.addTab(_scroll(self._build_detectors()), "Detectors && ROIs")
+        self.tabs.addTab(_scroll(self._build_delay()), "Delay series")
+        self.tabs.addTab(_scroll(self._build_corr()), "Correlations")
+        self.tabs.addTab(_scroll(self._build_spec()), "Spectrometers && XGM" if self.spec_mode() == "monitors" else
                          ("Upstream spectrometer" if len(self.cfg.spectrometers) == 1 else "Upstream spectrometers"))
         self.spec_tab = 3
-        self.tabs.addTab(self._build_crl(), "CRL pointing")
+        self.tabs.addTab(_scroll(self._build_crl()), "CRL pointing")
         self.crl_tab = 4
         self.fit_page = FitPage(self)
-        self.tabs.addTab(self.fit_page, "Fitting")
+        self.tabs.addTab(_scroll(self.fit_page), "Fitting")
         self.fit_tab = 5
-        self.tabs.addTab(self._build_param(), "Parameter scan")
+        self.tabs.addTab(_scroll(self._build_param()), "Parameter scan")
         self.param_tab = 6
-        self.tabs.addTab(self._build_prof(), "ROI profiles")
+        self.tabs.addTab(_scroll(self._build_prof()), "ROI profiles")
         self.prof_tab = 7
         self.tabs.currentChanged.connect(lambda i: self._draw_prof() if i == self.prof_tab else None)
         split.addWidget(self.tabs)
@@ -929,13 +945,9 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             img.setLevels(np.nanpercentile(pr["crop"], [1, 99.5]))
         self.pf_img.addItem(img)
         col = pg.mkColor(roi.color)
-        cx, cy, rx, ry = g[:4]
-        if str(g[5] if len(g) > 5 else "ellipse").startswith("rect"):
-            outline = QtWidgets.QGraphicsRectItem(cx - rx, cy - ry, 2 * rx, 2 * ry)
-        else:
-            outline = QtWidgets.QGraphicsEllipseItem(cx - rx, cy - ry, 2 * rx, 2 * ry)
-        outline.setPen(pg.mkPen(col, width=2))
-        self.pf_img.addItem(outline)
+        from .rois import mirror
+        self.pf_roi = mirror(roi)                         # drag here = drag on the detector, and back
+        self.pf_img.addItem(self.pf_roi)
         for b in bk:                                      # background ROIs inside the window
             bo = QtWidgets.QGraphicsEllipseItem(b[0] - b[2], b[1] - b[3], 2 * b[2], 2 * b[3])
             bo.setPen(pg.mkPen(theme.neutral(160), width=1, style=QtCore.Qt.DotLine))

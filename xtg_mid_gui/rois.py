@@ -63,6 +63,37 @@ class LayeredROI(pg.ROI):
         _layers(self, p, lambda: p.drawRect(QtCore.QRectF(0, 0, 1, 1)))
 
 
+def roi_item(shape, pos, size, angle, pen):
+    """Movable, resizable, rotatable ROI item (three-layer outline)."""
+    kw = dict(pen=pen, hoverPen=pg.mkPen((255, 255, 255), width=2), angle=angle)
+    if shape == "ellipse":
+        item = LayeredEllipseROI(pos, size, **kw)
+    else:
+        item = LayeredROI(pos, size, **kw)
+        item.addScaleHandle([1, 1], [0, 0])
+        item.addScaleHandle([0, 0], [1, 1])
+        item.addScaleHandle([1, 0.5], [0, 0.5])
+        item.addScaleHandle([0.5, 1], [0.5, 0])
+        item.addRotateHandle([1, 0], [0.5, 0.5])
+    item.setZValue(10)
+    return item
+
+
+def mirror(spec):
+    """A second item of the same ROI (e.g. on another page), kept in step both ways:
+    dragging the mirror moves the ROI live; the ROI's own changes redraw the page."""
+    st = spec.item.getState()
+    m = roi_item(spec.shape, st["pos"], st["size"], st["angle"], spec._pen())
+
+    def follow(finish):
+        spec.item.setState(m.getState(), update=False)
+        spec.item.stateChanged(finish=finish)          # finish: the GUI recomputes, as after a drag on the detector
+
+    m.sigRegionChanged.connect(lambda *_: follow(False))
+    m.sigRegionChangeFinished.connect(lambda *_: follow(True))
+    return m
+
+
 class RoiSpec(QtCore.QObject):
     """One ROI, elliptical (default) or rectangular: movable, resizable and
     rotatable with the mouse.  Each ROI has its own shape."""
@@ -82,17 +113,7 @@ class RoiSpec(QtCore.QObject):
         # that the centre stays at (cx, cy) for any angle
         a = math.radians(angle)
         pos = (cx - (rx * math.cos(a) - ry * math.sin(a)), cy - (rx * math.sin(a) + ry * math.cos(a)))
-        kw = dict(pen=self._pen(), hoverPen=pg.mkPen((255, 255, 255), width=2), angle=angle)
-        if self.shape == "ellipse":
-            item = LayeredEllipseROI(pos, (2 * rx, 2 * ry), **kw)
-        else:
-            item = LayeredROI(pos, (2 * rx, 2 * ry), **kw)
-            item.addScaleHandle([1, 1], [0, 0])
-            item.addScaleHandle([0, 0], [1, 1])
-            item.addScaleHandle([1, 0.5], [0, 0.5])
-            item.addScaleHandle([0.5, 1], [0.5, 0])
-            item.addRotateHandle([1, 0], [0.5, 0.5])
-        item.setZValue(10)
+        item = roi_item(self.shape, pos, (2 * rx, 2 * ry), angle, self._pen())
         self.label.setParentItem(item)
         item.sigRegionChangeFinished.connect(lambda *_: self.changed.emit())
         self.item = item
