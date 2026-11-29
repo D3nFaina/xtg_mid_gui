@@ -1088,8 +1088,10 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         self.pp_trace = theme.style_plot(g.addPlot(row=1, col=2), "Parameter vs shot", "shot (scan order)",
                                          "parameter")
         for p in (self.pp_norm, self.pp_int):
-            p.addLegend(offset=(-10, 10), colCount=2)
+            p.addLegend(offset=(-10, 10), colCount=2, labelTextSize="7.5pt", verSpacing=-6)
             theme.style_plot(p, p._xtg["title"], p._xtg["x"], p._xtg["y"])
+            p._xtg["small_legend"] = True                  # compact, see-through legend
+            theme.restyle_plot(p)
         g.ci.layout.setRowStretchFactor(0, 3)
         g.ci.layout.setRowStretchFactor(1, 2)
         v.addWidget(g)
