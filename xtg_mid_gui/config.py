@@ -241,7 +241,10 @@ class SourceConfig:
 
 # ---------------------------------------------------------------- in-run parameter presets
 # From the p7016 notebooks (rocking_MID.ipynb): label -> (source, key, unit)
+SHOT_SOURCE = "shot number"      # parameter source that is not read: the shot (train) index in its run
+
 PARAM_PRESETS = {
+    "shot number (train index in the run)": (SHOT_SOURCE, "train index", ""),
     "phi, sample rotation (p11456, goniometer PHI_RX)": ("MID_EXP_GON/MOTOR/PHI_RX", "actualPosition", "deg"),
     "chi, sample tilt (p11456, goniometer CHI_RZ)": ("MID_EXP_GON/MOTOR/CHI_RZ", "actualPosition", "deg"),
     "phase mask rot (p11456, SmarPod RX)": ("MID_EXP_SMARACT/SMARPOD_70_1", "rx.actualPosition", "deg"),

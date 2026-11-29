@@ -80,6 +80,25 @@ def test_phase_mask_rot_preset_reads_the_smarpod_rx_axis(monkeypatch):
         assert np.allclose(be.load_param(42, d.train), values)
 
 
+def test_shot_number_preset_needs_no_motor(monkeypatch):
+    """The shot-number preset plots against the train index in the run, without reading anything."""
+    from xtg_mid_gui.config import PARAM_PRESETS, SHOT_SOURCE
+    from test_presets import _ByIndex, _ById, _fake_run
+    src, key, _ = PARAM_PRESETS["shot number (train index in the run)"]
+    assert src == SHOT_SOURCE
+    run = _fake_run()
+    monkeypatch.setitem(sys.modules, "extra_data",
+                        types.SimpleNamespace(open_run=lambda *a, **k: run, by_index=_ByIndex(), by_id=_ById()))
+    cfg = config_for("7016")
+    cfg.param, cfg.param_enabled = Source(src, key), True
+    be = ExtraDataBackend(cfg)
+    d = be.load_scan(42)
+    assert np.array_equal(d.param, np.arange(len(d.train)))
+    assert np.array_equal(be.load_param(42, d.train), np.arange(len(d.train)))
+    cfg.param = Source("WRONG/NAME", "x")
+    assert be.load_scan(42).param is None
+
+
 # ---------------------------------------------------------------- GUI
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 

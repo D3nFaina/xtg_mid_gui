@@ -18,7 +18,7 @@ import numpy as np
 
 from . import agipd
 from .analysis import photonize, spectrum_integral
-from .config import SourceConfig, Source, mask_key_for
+from .config import SHOT_SOURCE, SourceConfig, Source, mask_key_for
 from . import maskstore
 from .crop import CropBuilder, crop_stack
 from .reduce import ImageReducer, reduce_images
@@ -91,7 +91,13 @@ class Backend:
     def load_param(self, scan: int, trains):
         """Only the scanned parameter of a loaded scan, matched to its trains.  None if the
         backend cannot read it alone (then the GUI reloads the whole scan)."""
-        return None
+        return self.shot_param(trains)
+
+    def shot_param(self, trains):
+        """0, 1, 2, ... per train if the parameter is the shot number (config.SHOT_SOURCE), else None."""
+        if trains is None or self.cfg.param.source != SHOT_SOURCE:
+            return None
+        return np.arange(len(trains), dtype=float)
 
     def fingerprint_extra(self) -> dict:
         """Backend settings that change the data (part of the cache fingerprint, store.py)."""
@@ -172,7 +178,9 @@ class SimulatedBackend(Backend):
         probe_d = probe * (1 + rng.normal(0, 0.03, n))
         resp = np.full(n, float(xtg_response(delay)))        # per shot, so a scanned motor can modulate it
         param = None
-        if self.cfg.param_enabled and self.cfg.param.source:
+        if self.cfg.param_enabled and self.shot_param(np.arange(n)) is not None:
+            param = self.shot_param(np.arange(n))
+        elif self.cfg.param_enabled and self.cfg.param.source:
             # motor stepped inside the run (e.g. sample rotation): 9 steps, rocking curve on the signal
             param = np.repeat(np.linspace(-1.0, 1.0, 9), int(np.ceil(n / 9)))[:n] + rng.normal(0, 0.003, n)
             rock = np.exp(-0.5 * ((param - 0.25) / 0.35) ** 2)
@@ -379,6 +387,8 @@ class ExtraDataBackend(Backend):
         cfg = self.cfg
         if trains is None or not cfg.param.source:
             return None
+        if self.shot_param(trains) is not None:
+            return self.shot_param(trains)
         run = ex.open_run(cfg.proposal, scan, data=cfg.data)
         kd = param_data(run, cfg.param)
         t, a = per_train_mean(kd.train_id_coordinates(), reduce_pulses(kd.ndarray(), cfg.param))
@@ -616,7 +626,7 @@ class ExtraDataBackend(Backend):
                 parts[k] = read(getattr(cfg, k), optional=True)
         parts["xgm"] = read(cfg.xgm, optional=True)
         param_tv = None                                    # not used to choose the trains: NaN where missing
-        if cfg.param_enabled and cfg.param.source:
+        if cfg.param_enabled and cfg.param.source and cfg.param.source != SHOT_SOURCE:
             param_tv = read(cfg.param, optional=True)       # wrong name -> scan loads, page says "no parameter"
         spec_names = []
         if cfg.spec_enabled or cfg.intensity_from == "spectrometers":
@@ -669,7 +679,8 @@ class ExtraDataBackend(Backend):
         return ScanData(scan, delay, images, pump, probe, crl, common, spectra=spectra,
                         spec_axis={n: _spec_axis(cfg.spectrometers[n]) for n in spec_names},
                         overview=overview, xgm=pick(parts.get("xgm")),
-                        param=None if param_tv is None else match_trains(*param_tv, common),
+                        param=(self.shot_param(common) if cfg.param_enabled and self.shot_param(common) is not None
+                               else None if param_tv is None else match_trains(*param_tv, common)),
                         masks={n: (f"{v[0]}: {v[1]} of {v[2]} values masked" if isinstance(v, list) else v)
                                for n, v in masks.items()},
                         photon_energy=E_ph, notes=notes, stats=stats)
