@@ -31,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .delays import start_dir
+from .delays import shared, start_dir
 
 os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")      # GPFS / NFS on Maxwell: no flock
 from .reduce import MODES, ImageStats, geom_key
@@ -131,9 +131,12 @@ def missing_geoms(f, det, sig, bkg):
 # ---------------------------------------------------------------- write
 def _atomic(path):
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.parent.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shared(path.parent, folder=True)              # everyone can add runs
     fd, tmp = tempfile.mkstemp(suffix=".h5.tmp", dir=path.parent)
     os.close(fd)
+    shared(tmp)
     return tmp
 
 

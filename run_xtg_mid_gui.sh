@@ -35,6 +35,7 @@ if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
     exit 1
 fi
 
+umask 000                           # everything the GUI writes: readable and writable by everyone
 export XTG_MID_START_DIR="$PWD"     # Sources_11456.yaml / Sources_7016.yaml are looked for here first
 cd "$HERE"
 exec "$ENV_DIR/bin/python" -m xtg_mid_gui "$@"

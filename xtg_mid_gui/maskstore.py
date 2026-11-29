@@ -10,7 +10,7 @@ import tempfile
 
 import numpy as np
 
-from .delays import start_dir
+from .delays import shared, start_dir
 
 
 def path_for(proposal):
@@ -42,6 +42,7 @@ def save(proposal, key, mask):
     all_[_name(key)] = np.asarray(mask, bool)
     try:
         fd, tmp = tempfile.mkstemp(suffix=".npz", dir=p.parent)
+        shared(tmp)
         with os.fdopen(fd, "wb") as f:
             np.savez_compressed(f, **all_)
         os.replace(tmp, p)

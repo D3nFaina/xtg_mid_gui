@@ -61,6 +61,8 @@ def write(path, meta, runs, dets):
     os.makedirs(folder, exist_ok=True)
     fd, tmp = tempfile.mkstemp(suffix=".h5.tmp", dir=folder)
     os.close(fd)
+    from .delays import shared
+    shared(tmp)
     try:
         with h5py.File(tmp, "w") as f:
             f.attrs.update(format=FORMAT, version=VERSION, created=time.strftime("%Y-%m-%dT%H:%M:%S"),
