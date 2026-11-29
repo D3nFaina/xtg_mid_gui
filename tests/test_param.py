@@ -118,3 +118,32 @@ def test_param_page_background_zero_line_and_hidden_traces():
     {c.name(): c for c in w.pp_norm.listDataItems()}["TG +1"].setVisible(True)
     assert {c.name(): c for c in w.pp_raw.listDataItems()}["TG +1"].isVisible()
     w.close()
+
+
+def test_gauss_multi_fit_two_peaks():
+    x = np.linspace(-1, 1, 41)
+    y = an.gauss_sum(x, [5.0, 10.0, -0.4, 0.3, 4.0, 0.5, 0.2])
+    p, pe = an.gauss_multi_fit(x, y, np.full_like(x, 0.1), centres=(-0.3, 0.4), fwhms=(0.4, 0.3), base=4.0)
+    assert np.allclose(p, [5.0, 10.0, -0.4, 0.3, 4.0, 0.5, 0.2], atol=1e-3)
+
+
+def test_param_page_gaussian_fit_with_guides():
+    pytest.importorskip("pyqtgraph")
+    from pyqtgraph.Qt import QtWidgets
+    from xtg_mid_gui.gui import XTGMidWindow
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
+    w = XTGMidWindow(sim_kw=dict(n_shots=90))
+    w.load([101, 102])
+    w.b_param.setChecked(True)
+    w.cmb_ppreset.setCurrentText("phi, sample rotation (p7016, motor T3)")
+    w.apply_param()
+    w.cb_pfit.setChecked(True)
+    assert w.pfit_result is not None and abs(w.pfit_result["p"][2] - 0.25) < 0.2   # simulated rocking peak
+    assert "centre" in w.lbl_pfit.text() and "FWHM" in w.lbl_pfit.text()
+    w.cmb_pfit_n.setCurrentIndex(1)
+    assert len(w._pfit_guides["centres"]) == 2 and len(w.pfit_result["p"]) == 7
+    w._draw_param()                                               # guides and fit survive a redraw
+    assert all(ln in w.pp_norm.items for ln in w._pfit_guides["centres"]) and w.pfit_result is not None
+    w.cb_pfit.setChecked(False)
+    assert w.pfit_result is None and w.lbl_pfit.text() == ""
+    w.close()

@@ -1051,6 +1051,33 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         self.sp_pbins.valueChanged.connect(lambda *_: self._draw_param())
         self.cmb_pgroup.currentTextChanged.connect(lambda *_: self._draw_param())
         self.cmb_psig.currentTextChanged.connect(lambda *_: self._draw_param())
+        row = QtWidgets.QHBoxLayout()
+        self.cb_pfit = QtWidgets.QCheckBox("Gaussian fit")
+        self.cb_pfit.setToolTip("Fit the chosen curve of the normalised plot with 1 or 2 Gaussians + a constant.\n"
+                                "Drag the guides on the plot to set the start values: solid vertical line = "
+                                "peak position,\nshaded band = FWHM, dashed horizontal line = baseline. "
+                                "The fit runs again after each drag.")
+        self.cmb_pfit_n = QtWidgets.QComboBox()
+        self.cmb_pfit_n.addItems(["1 Gaussian", "2 Gaussians"])
+        self.cmb_pfit_curve = ShrinkCombo(180, 110)
+        self.cmb_pfit_curve.setToolTip("curve of the normalised plot to fit")
+        self.b_pfit_reset = QtWidgets.QPushButton("Reset guides")
+        self.b_pfit_reset.setToolTip("put the guides back on the data (highest points, FWHM from the data)")
+        for wdg in (self.cb_pfit, self.cmb_pfit_n, self.cmb_pfit_curve, self.b_pfit_reset):
+            row.addWidget(wdg)
+        self.lbl_pfit = _label("", "muted", wrap=True)
+        self.lbl_pfit.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        row.addWidget(self.lbl_pfit, 1)
+        v.addLayout(row)
+        self.cb_pfit.toggled.connect(lambda *_: self._param_fit(reset=False))
+        self.cmb_pfit_n.currentIndexChanged.connect(lambda *_: self._param_fit(reset=True))
+        self.cmb_pfit_curve.currentTextChanged.connect(lambda *_: self._param_fit(reset=True))
+        self.b_pfit_reset.clicked.connect(lambda: self._param_fit(reset=True))
+        self._pfit_guides, self._pfit_items = None, []
+        for wdg in (self.cmb_pfit_n, self.cmb_pfit_curve, self.b_pfit_reset):
+            wdg.setEnabled(False)
+        self.cb_pfit.toggled.connect(lambda on: [w_.setEnabled(on) for w_ in
+                                                 (self.cmb_pfit_n, self.cmb_pfit_curve, self.b_pfit_reset)])
         g = _glw()
         self.pp_norm = theme.style_plot(g.addPlot(row=0, col=0, colspan=2), "Normalised ROI signal", "parameter",
                                         "mean S / mean N")
@@ -1367,9 +1394,129 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             p.addItem(pg.InfiniteLine(0, angle=0, pen=pg.mkPen(theme.neutral(140), width=1,
                                                               style=QtCore.Qt.DashLine)))
         self._link_param_hidden()
+        self._param_fit()
         n = np.arange(x.size)
         self.pp_trace.plot(n, x, pen=None, symbol="o", symbolSize=3, symbolPen=None,
                            symbolBrush=pg.mkBrush(theme.neutral(160)))
+
+    # ------------------------------------------------------------ parameter scan: Gaussian fit
+    def _pfit_curves(self):
+        return {c.name(): c for c in self.pp_norm.listDataItems()
+                if c.name() and not c.name().startswith("bkg: ") and hasattr(c, "_err")}
+
+    def _param_fit(self, reset=False):
+        """Fit the chosen normalised curve with 1-2 Gaussians + constant, from the guide lines."""
+        if not hasattr(self, "cb_pfit"):
+            return
+        for it in self._pfit_items:
+            self.pp_norm.removeItem(it)
+        self._pfit_items = []
+        self.pfit_result = None
+        curves = self._pfit_curves()
+        names = list(curves)
+        cur = self.cmb_pfit_curve.currentText()
+        if [self.cmb_pfit_curve.itemText(i) for i in range(self.cmb_pfit_curve.count())] != names:
+            self.cmb_pfit_curve.blockSignals(True)
+            self.cmb_pfit_curve.clear()
+            self.cmb_pfit_curve.addItems(names)
+            pick = cur if cur in names else self.cmb_psig.currentText()
+            self.cmb_pfit_curve.setCurrentIndex(max(self.cmb_pfit_curve.findText(pick), 0))
+            self.cmb_pfit_curve.blockSignals(False)
+        if not self.cb_pfit.isChecked():
+            self.lbl_pfit.setText("")
+            return
+        c = curves.get(self.cmb_pfit_curve.currentText())
+        if c is None:
+            self.lbl_pfit.setText("no curve to fit")
+            return
+        x, y = (np.asarray(a, float) for a in c.getData())
+        e = np.asarray(c._err, float)
+        n = self.cmb_pfit_n.currentIndex() + 1
+        g = self._pfit_guides
+        if reset or g is None or len(g["centres"]) != n:
+            g = self._pfit_guides = self._new_pfit_guides(x, y, n)
+        for it in g["centres"] + g["bands"] + [g["base"]]:
+            if it.scene() is None or it not in self.pp_norm.items:
+                self.pp_norm.addItem(it, ignoreBounds=True)
+        centres = [ln.value() for ln in g["centres"]]
+        fwhms = [abs(b.getRegion()[1] - b.getRegion()[0]) for b in g["bands"]]
+        res = an.gauss_multi_fit(x, y, e, centres, fwhms, g["base"].value())
+        if res is None:
+            self.lbl_pfit.setText("fit did not converge: move the guides closer to the peaks")
+            return
+        p, pe = res
+        self.pfit_result = dict(p=p, perr=pe, curve=c.name())
+        t = np.linspace(np.nanmin(x), np.nanmax(x), 500)
+        fit = self.pp_norm.plot(t, an.gauss_sum(t, p), pen=pg.mkPen((255, 165, 0), width=2))
+        self._pfit_items.append(fit)
+        cols = [(255, 165, 0), (0, 200, 255)]
+        if n > 1:
+            for i in range(n):
+                part = self.pp_norm.plot(t, an.gauss_sum(t, [p[0]] + list(p[1 + 3 * i:4 + 3 * i])),
+                                         pen=pg.mkPen(cols[i], width=1, style=QtCore.Qt.DashLine))
+                self._pfit_items.append(part)
+        u = f" {self.cfg.param_unit}" if self.cfg.param_unit else ""
+        txt = [f"<b>fit of {c.name()}</b> (FWHM = 2.355 σ):"]
+        for i in range(n):
+            A, cc, w = p[1 + 3 * i:4 + 3 * i]
+            dA, dc, dw = pe[1 + 3 * i:4 + 3 * i]
+            area = A * w * np.sqrt(np.pi / (4 * np.log(2)))
+            txt.append(f"G{i + 1}: centre <b>{cc:.4g} ± {dc:.2g}</b>{u}, FWHM <b>{w:.4g} ± {dw:.2g}</b>{u}, "
+                       f"amplitude {A:.4g} ± {dA:.2g}, area {area:.4g}")
+        txt.append(f"baseline {p[0]:.4g} ± {pe[0]:.2g}")
+        self.lbl_pfit.setText("&nbsp;&nbsp; ".join(txt))
+
+    def _new_pfit_guides(self, x, y, n):
+        """Guide lines started on the data: centre(s) at the highest point(s), FWHM from the data."""
+        old = self._pfit_guides
+        if old is not None:
+            for it in old["centres"] + old["bands"] + [old["base"]]:
+                self.pp_norm.removeItem(it)
+        ok = np.isfinite(x) & np.isfinite(y)
+        x, y = x[ok], y[ok]
+        if not len(x):
+            x, y = np.array([0.0, 1.0]), np.array([0.0, 0.0])
+        o = np.argsort(x)
+        x, y = x[o], y[o]
+        base = float(np.min(y))
+        span = float(np.ptp(x)) or 1.0
+        i0 = int(np.argmax(y))
+        cs = [x[i0]]
+        if n > 1:                                         # second: highest point away from the first
+            far = np.abs(x - x[i0]) > span / 6
+            cs.append(x[far][np.argmax(y[far])] if far.any() else x[i0] + span / 4)
+        half = base + (y[i0] - base) / 2
+        above = x[y >= half]
+        w = float(np.ptp(above)) if len(above) > 1 else span / 6
+        w = min(max(w, span / 20), span / (2 * n))
+        cols = [(255, 165, 0), (0, 200, 255)]
+        g = dict(centres=[], bands=[], base=pg.InfiniteLine(base, angle=0, movable=True,
+                                                             pen=pg.mkPen((200, 200, 200), width=2,
+                                                                          style=QtCore.Qt.DashLine),
+                                                             label="baseline", labelOpts=dict(position=0.05)))
+        for i, c in enumerate(cs):
+            col = cols[i]
+            ln = pg.InfiniteLine(c, angle=90, movable=True, pen=pg.mkPen(col, width=2),
+                                 label=f"G{i + 1}", labelOpts=dict(position=0.95, color=col))
+            band = pg.LinearRegionItem((c - w / 2, c + w / 2), movable=True,
+                                       brush=pg.mkBrush(col[0], col[1], col[2], 35),
+                                       pen=pg.mkPen(col[0], col[1], col[2], 160))
+
+            def shift(_, ln=ln, band=band):               # the band (FWHM) follows its centre line
+                a, b = band.getRegion()
+                h = (b - a) / 2
+                band.blockSignals(True)
+                band.setRegion((ln.value() - h, ln.value() + h))
+                band.blockSignals(False)
+            ln.sigPositionChanged.connect(shift)
+            for it in (ln, band):
+                it.setZValue(-5 if it is band else 20)
+                (it.sigPositionChangeFinished if it is ln else it.sigRegionChangeFinished).connect(
+                    lambda *_: self._param_fit())
+            g["centres"].append(ln)
+            g["bands"].append(band)
+        g["base"].sigPositionChangeFinished.connect(lambda *_: self._param_fit())
+        return g
 
     def _link_param_hidden(self):
         """A trace hidden in the normalised plot (legend click) is hidden in the background-subtracted
@@ -2363,6 +2510,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         c = p.plot(t, y, pen=pg.mkPen(color, width=1, style=style), symbol="o", symbolSize=4,
                    symbolBrush=color, symbolPen=None, name=name)
         c._eb = eb
+        c._err = np.asarray(e, float)
         c._ylims = (np.asarray(y, float) - np.nan_to_num(e), np.asarray(y, float) + np.nan_to_num(e))
 
         def shown():
