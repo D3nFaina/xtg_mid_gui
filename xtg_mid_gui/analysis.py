@@ -362,3 +362,67 @@ def normalise_trace(t, y, e, mode=0, t_range=None):
     if peak <= 0:
         return nan, nan, np.nan
     return y / peak, e / abs(peak), 1.0 / peak
+
+
+# ---------------------------------------------------------------- ROI profiles
+def roi_profiles(img, geom, bkg_level=None, factor=3.0):
+    """Two orthogonal projections of a ROI on a (mean) image, over a window `factor` times
+    the ROI size (so the tails outside the ROI show).
+
+    x profile: for every column of the window, the sum over the ROI's rows (its y extent);
+    y profile: for every row, the sum over the ROI's columns.  The ROI angle is ignored.
+    bkg_level: mean per-pixel background (background ROIs); its profile is the level times
+    the finite pixels summed.  Returns {"window": (y0, y1, x0, x1), "crop": image of the window,
+    "x"/"y": dict(pos, prof, bkg, edges)} (pos = pixel centres, edges = ROI edges)."""
+    img = np.asarray(img, float)
+    ny, nx = img.shape
+    cx, cy, rx, ry = (float(v) for v in geom[:4])
+    hx, hy = max(factor * rx, rx + 5), max(factor * ry, ry + 5)
+    x0, x1 = int(max(0, np.floor(cx - hx))), int(min(nx, np.ceil(cx + hx)))
+    y0, y1 = int(max(0, np.floor(cy - hy))), int(min(ny, np.ceil(cy + hy)))
+    by0, by1 = int(max(0, np.floor(cy - ry))), int(min(ny, np.ceil(cy + ry)))
+    bx0, bx1 = int(max(0, np.floor(cx - rx))), int(min(nx, np.ceil(cx + rx)))
+    lvl = 0.0 if bkg_level is None or not np.isfinite(bkg_level) else float(bkg_level)
+    out = {"window": (y0, y1, x0, x1), "crop": img[y0:y1, x0:x1], "band": ((by0, by1), (bx0, bx1))}
+    for ax, band, (a, b), c, r in (("x", img[by0:by1, x0:x1], (x0, x1), cx, rx),
+                                   ("y", img[y0:y1, bx0:bx1].T, (y0, y1), cy, ry)):
+        fin = np.isfinite(band)
+        prof = np.where(fin, band, 0).sum(axis=0) if band.size else np.zeros(b - a)
+        npx = fin.sum(axis=0) if band.size else np.zeros(b - a)
+        prof = np.where(npx > 0, prof, np.nan)
+        out[ax] = dict(pos=np.arange(a, b) + 0.5, prof=prof, bkg=lvl * npx, edges=(c - r, c + r))
+    return out
+
+
+def gauss_fit(x, y, peak=None):
+    """Gaussian + constant: (A, mu, sigma, c) or None.  Least squares on the finite points.
+    peak = (a, b): the Gaussian starts on the maximum between a and b (the ROI), so a
+    brighter neighbour elsewhere in the window is not taken."""
+    from scipy.optimize import curve_fit
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    ok = np.isfinite(x) & np.isfinite(y)
+    x, y = x[ok], y[ok]
+    if len(x) < 5:
+        return None
+    k = max(1, len(y) // 10)
+    c0 = float(np.median(np.concatenate([y[:k], y[-k:]])))
+    inside = (x >= peak[0]) & (x <= peak[1]) if peak is not None else np.ones(len(x), bool)
+    i = int(np.flatnonzero(inside)[np.argmax(y[inside])]) if inside.any() else int(np.argmax(y))
+    a0 = float(y[i] - c0)
+    w = y - c0
+    s0 = max(np.sqrt(abs(np.sum(w.clip(0) * (x - x[i]) ** 2) / max(w.clip(0).sum(), 1e-12))), 0.5)
+    try:
+        p, _ = curve_fit(lambda t, A, m, s, c: A * np.exp(-0.5 * ((t - m) / s) ** 2) + c, x, y,
+                         p0=(a0, x[i], s0, c0), maxfev=5000)
+    except Exception:                      # noqa: BLE001 - no convergence: no fit drawn
+        return None
+    p[2] = abs(p[2])
+    return tuple(float(v) for v in p)
+
+
+def gauss_fraction(mu, sigma, a, b):
+    """Fraction of a Gaussian's area between a and b."""
+    from scipy.special import erf
+    if not sigma > 0:
+        return np.nan
+    return float(0.5 * (erf((b - mu) / (np.sqrt(2) * sigma)) - erf((a - mu) / (np.sqrt(2) * sigma))))

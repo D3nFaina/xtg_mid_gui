@@ -89,3 +89,32 @@ def test_extra_data_reference_run_keeps_only_the_crop(monkeypatch):
     assert isinstance(im, crop.CropStack) and im.shape == full.shape
     assert np.allclose(im[:, 0:2, 0:2], full[:, 0:2, 0:2], equal_nan=True)
     assert np.allclose(d.mean_image("jf1"), np.nanmean(full, axis=0), equal_nan=True)
+
+
+def test_roi_profiles_and_gaussian_fraction():
+    yy, xx = np.mgrid[0:100, 0:160]
+    img = 2.0 + 300 * np.exp(-((xx + 0.5 - 40) ** 2 / (2 * 6.0 ** 2) + (yy + 0.5 - 50) ** 2 / (2 * 4.0 ** 2)))
+    img += 900 * np.exp(-((xx + 0.5 - 75) ** 2 + (yy + 0.5 - 50) ** 2) / (2 * 5.0 ** 2))   # bright neighbour
+    pr = an.roi_profiles(img, (40.0, 50.0, 12.0, 10.0, 0.0), bkg_level=2.0, factor=3.0)
+    d = pr["x"]
+    assert np.allclose(d["bkg"], 2.0 * 20)                               # 20 rows summed
+    near = (d["pos"] >= 28 - 12) & (d["pos"] <= 52 + 12)
+    A, mu, s, c = an.gauss_fit(d["pos"][near], d["prof"][near], peak=d["edges"])
+    assert abs(mu - 40) < 0.5 and abs(s - 6) < 0.6                     # not the neighbour at 75
+    assert abs(an.gauss_fraction(mu, s, *d["edges"]) - 0.954) < 0.03     # +-2 sigma
+
+
+def test_roi_profiles_page():
+    pytest.importorskip("pyqtgraph")
+    from pyqtgraph.Qt import QtWidgets
+    from xtg_mid_gui.gui import XTGMidWindow
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
+    w = XTGMidWindow(sim_kw=dict(n_shots=20))
+    w.load([101])
+    w.tabs.setCurrentIndex(w.prof_tab)
+    w.cmb_prof.setCurrentText("TG +1")
+    assert set(w.prof_fit) == {"x", "y"} and all(f is not None for f in w.prof_fit.values())
+    assert "% of the Gaussian inside" in w.lbl_prof.text()
+    names = [c.name() for c in w.pf_x.listDataItems()]
+    assert {"data", "background", "Gaussian fit"} <= set(names)
+    w.close()
