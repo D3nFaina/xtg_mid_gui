@@ -426,3 +426,48 @@ def gauss_fraction(mu, sigma, a, b):
     if not sigma > 0:
         return np.nan
     return float(0.5 * (erf((b - mu) / (np.sqrt(2) * sigma)) - erf((a - mu) / (np.sqrt(2) * sigma))))
+
+
+def gauss_sum(x, p):
+    """p = [baseline, A1, c1, fwhm1, A2, c2, fwhm2, ...]."""
+    x = np.asarray(x, float)
+    y = np.full(x.shape, float(p[0]))
+    for i in range(1, len(p), 3):
+        A, c, w = p[i:i + 3]
+        y = y + A * np.exp(-4 * np.log(2) * ((x - c) / w) ** 2)
+    return y
+
+
+def gauss_multi_fit(x, y, e=None, centres=(), fwhms=(), base=None):
+    """Least-squares fit of n Gaussians (n = len(centres)) + constant, started from the
+    given centres / FWHMs (the guide lines).  Weighted by the error bars e when they are
+    all finite and > 0.  Returns (p, perr) as in gauss_sum, or None."""
+    from scipy.optimize import curve_fit
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    ok = np.isfinite(x) & np.isfinite(y)
+    sig = None
+    if e is not None:
+        e = np.asarray(e, float)
+        ok &= np.isfinite(e)
+        if ok.any() and np.all(e[ok] > 0):
+            sig = e[ok]
+    x, y = x[ok], y[ok]
+    n = len(centres)
+    if n == 0 or len(x) < 3 * n + 1:
+        return None
+    b0 = float(np.nanmin(y)) if base is None else float(base)
+    p0 = [b0]
+    lo, hi = [-np.inf], [np.inf]
+    span = float(np.ptp(x)) or 1.0
+    for c, w in zip(centres, fwhms):
+        a0 = float(np.interp(c, *zip(*sorted(zip(x, y))))) - b0
+        p0 += [a0, float(c), max(abs(float(w)), span * 1e-3)]
+        lo += [-np.inf, x.min() - span, span * 1e-4]
+        hi += [np.inf, x.max() + span, 10 * span]
+    try:
+        p, cov = curve_fit(lambda t, *q: gauss_sum(t, q), x, y, p0=p0, sigma=sig,
+                           absolute_sigma=False, bounds=(lo, hi), maxfev=20000)
+    except Exception:                      # noqa: BLE001 - no convergence: no fit
+        return None
+    perr = np.sqrt(np.clip(np.diag(cov), 0, None)) if np.all(np.isfinite(cov)) else np.full(len(p), np.nan)
+    return p, perr
