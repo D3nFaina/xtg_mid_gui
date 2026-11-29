@@ -22,6 +22,7 @@ from . import delays as delay_file
 from . import analysis as an
 from . import compute, roidb, runtable, specfit, store, theme
 from .backends import ScanData, load_many, make_backend, parse_scans
+from .crop import OutsideCrop
 from .config import PARAM_PRESETS, PRESET_DIR, PRESETS, Source, SourceConfig, config_for, mask_key_for
 from .fitpage import FitPage
 from .roicheck import RoiPositionWindow
@@ -1498,6 +1499,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             pre = self._start_reduce(rest, force)              # ROIs known: the other runs are reduced meanwhile
         keep = getattr(self, "_keep_overview", {})             # new AGIPD tiles: the all-tiles view stays
         self.backend.read_overview = not any(s in keep for s in ref)
+        self._set_crop()
         try:
             for s, d in load_many(self.backend, [(s, None) for s in ref]):
                 if not isinstance(d, Exception) and s in keep:
@@ -1720,6 +1722,18 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             warnings.simplefilter("ignore", RuntimeWarning)
             return v - np.nanmean(b)
 
+    def _set_crop(self):
+        """The reference run keeps only boxes around the ROIs (crop.py): the current ROIs, or
+        the default ones (as fractions of the image) for a detector that has none yet."""
+        from .rois import DEFAULT_ROIS, GENERIC
+        geoms = {}
+        for det, v in self.views.items():
+            if self.cfg.detectors[det].kind != "image":
+                continue                                  # AGIPD stack: small, kept whole
+            geoms[det] = ([r.geometry() for r in v.panel.rois] if v.panel.rois else
+                          [tuple(x[1:5]) for x in DEFAULT_ROIS.get(det, GENERIC)])
+        self.backend.crop_geoms = geoms
+
     def _roi_values(self, det, scan, roi, bkg):
         key = (det, scan, roi.geometry(), tuple(bkg))
         if key not in self._cache:
@@ -1733,7 +1747,11 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                     return np.full(d.n, np.nan)
                 self._cache[key] = v
             else:
-                self._cache[key] = an.roi_signal(d.images[det], roi.geometry(), bkg)
+                try:
+                    self._cache[key] = an.roi_signal(d.images[det], roi.geometry(), bkg)
+                except OutsideCrop:            # reference run: ROI moved out of the kept boxes
+                    self._stale.add(scan)
+                    return np.full(d.n, np.nan)
         v = self._cache[key]
         if self.per_pixel():
             n = self._roi_npx(det, scan, roi)
@@ -1752,7 +1770,11 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                 from .reduce import geom_key
                 n = d.stats[det].npx.get(geom_key(roi.geometry()), 0)
             else:
-                n = an.roi_stats(d.images[det], roi.geometry())[1]
+                try:
+                    n = an.roi_stats(d.images[det], roi.geometry())[1]
+                except OutsideCrop:
+                    self._stale.add(scan)
+                    return 0
             self._cache[key] = n
         return self._cache[key]
 
@@ -1795,6 +1817,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         if self.ref_scan in scans:
             self.statusBar().showMessage(f"reading run {self.ref_scan} with all its images")
             QtWidgets.QApplication.processEvents()
+            self._set_crop()
             for s, d in load_many(self.backend, [(self.ref_scan, None)]):
                 replace(s, d)
             self._cache_reference()

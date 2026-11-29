@@ -172,7 +172,40 @@ def _index_of(t, trains):
 
 def reduce_images(images, trains, signal_geoms, bkg_geoms, chunk=32):
     """Full (n, ny, nx) stack -> ImageStats, in chunks (used by the simulation and tests)."""
+    if hasattr(images, "covers"):                       # crop.CropStack (reference run)
+        return _reduce_crop(images, signal_geoms, bkg_geoms)
     r = ImageReducer(signal_geoms, bkg_geoms)
     for i in range(0, len(images), chunk):
         r.add(trains[i:i + chunk], images[i:i + chunk])
     return r.finish(trains)[0]
+
+
+def _reduce_crop(stack, signal_geoms, bkg_geoms):
+    """ImageStats of a crop.CropStack: the same numbers as ImageReducer for every ROI inside
+    the kept boxes; ROIs outside are left out (the run is read again for them)."""
+    from .analysis import roi_bkg_level, roi_stats
+    st = ImageStats(stack.mean)
+    shape = stack.full_shape
+
+    def inside(g):
+        ys, xs, m = roi_crop(shape, g)
+        return not m.size or stack.covers(ys, xs)
+
+    sig = [g for g in dict.fromkeys(geom_key(g) for g in signal_geoms) if inside(g)]
+    bkg = list(dict.fromkeys(geom_key(g) for g in bkg_geoms))
+    bkg_ok = all(inside(g) for g in bkg)
+    for g in sig + (bkg if bkg_ok else []):
+        ys, xs, m = roi_crop(shape, g)
+        if not m.size:
+            st.sums[g], st.npx[g] = np.full(len(stack), np.nan), 0
+            continue
+        crop = stack[:, ys, xs][:, m].astype(np.float64)
+        st.sums[g] = np.nansum(crop, axis=1)
+        st.npx[g] = int(np.isfinite(crop).any(axis=0).sum())
+    lvl = roi_bkg_level(stack, bkg) if bkg and bkg_ok else None
+    for g in sig:
+        for mode in MODES:
+            st.pos[(g, mode, ())] = roi_position(stack, g, mode, None)
+            if lvl is not None:
+                st.pos[(g, mode, tuple(bkg))] = roi_position(stack, g, mode, lvl)
+    return st

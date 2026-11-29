@@ -305,7 +305,8 @@ def roi_position(images, geom, mode="com", bkg_level=None):
 
     mode "com": centre of mass of (I - background), negative values set to 0;
     mode "max": the brightest pixel.  NaN where the ROI is empty."""
-    images = np.asarray(images)
+    if not hasattr(images, "covers"):                       # crop.CropStack: indexed as it is
+        images = np.asarray(images)
     n = len(images)
     ys, xs, m = roi_crop(images.shape[1:], geom)
     nanxy = np.full(n, np.nan), np.full(n, np.nan)
