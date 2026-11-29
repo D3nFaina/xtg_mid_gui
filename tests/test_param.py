@@ -29,7 +29,7 @@ def test_param_series_steps_and_bins():
 def test_simulated_param_only_when_enabled():
     cfg = SourceConfig()
     assert SimulatedBackend(cfg, n_shots=18).load_scan(101).param is None
-    cfg.param_enabled, cfg.param = True, Source(*PARAM_PRESETS["phi, sample rotation (motor T3)"][:2])
+    cfg.param_enabled, cfg.param = True, Source(*PARAM_PRESETS["phi, sample rotation (p7016, motor T3)"][:2])
     d = SimulatedBackend(cfg, n_shots=18).load_scan(101)
     assert d.param.shape == (18,) and len(an.param_steps(d.param)) == 9
 
@@ -72,7 +72,7 @@ def test_param_page_pools_runs_and_finds_the_peak():
     assert not w.tabs.isTabVisible(w.param_tab)
     w.b_param.setChecked(True)
     assert w.tabs.isTabVisible(w.param_tab) and "Read" in w.lbl_pinfo.text()
-    w.cmb_ppreset.setCurrentText("phi, sample rotation (motor T3)")
+    w.cmb_ppreset.setCurrentText("phi, sample rotation (p7016, motor T3)")
     assert w.ed_pkey.text() == "midExpUppMotorT3.actualPosition" and w.ed_punit.text() == "deg"
     w.apply_param()                                             # single run
     curves = {c.name(): c.getData() for c in w.pp_norm.listDataItems()}

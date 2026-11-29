@@ -71,6 +71,18 @@ xgm:
   scale: 1.0
   offset: 0.0
 
+# parameter scanned inside a run (Param scan page): phi = goniometer PHI_RX (found in run 80, 2026-11-29)
+param_enabled: false
+param_label: phi, sample rotation
+param_unit: deg
+param:
+  source: MID_EXP_GON/MOTOR/PHI_RX
+  key: actualPosition
+  pulses: all
+  reduce: mean
+  scale: 1.0
+  offset: 0.0
+
 crl_enabled: false
 crl_pump_x:
   source: PLACEHOLDER_MID_OPT_CRL/BPM/PUMP:output
