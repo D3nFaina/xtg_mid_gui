@@ -341,3 +341,8 @@ def test_11456_phi_is_the_goniometer():
     cfg = config_for("11456")
     assert (cfg.param.source, cfg.param.key) == ("MID_EXP_GON/MOTOR/PHI_RX", "actualPosition")
     assert PARAM_PRESETS["phi, sample rotation (p11456, goniometer PHI_RX)"][:2] == (cfg.param.source, cfg.param.key)
+
+
+def test_11456_chi_preset():
+    from xtg_mid_gui.config import PARAM_PRESETS
+    assert PARAM_PRESETS["chi, sample tilt (p11456, goniometer CHI_RZ)"] == ("MID_EXP_GON/MOTOR/CHI_RZ", "actualPosition", "deg")
