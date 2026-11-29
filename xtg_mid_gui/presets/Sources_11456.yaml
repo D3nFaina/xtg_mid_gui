@@ -27,17 +27,19 @@ detectors:
     - 512
     - 1024
 
+# diodes: data.peaks = peak integrals computed by the fast ADC; the GUI takes the first entry as it is
+# (one pulse per train). Averaging all entries divided the value by the number of (empty) slots.
 pump:
   source: MID_EXP_FASTADC/ADC/DESTEST:channel_2.output
   key: data.peaks
-  pulses: all
+  pulses: "0:1"
   reduce: mean
   scale: 1.0
   offset: 0.0
 probe:
   source: MID_EXP_FASTADC/ADC/DESTEST:channel_3.output
   key: data.peaks
-  pulses: all
+  pulses: "0:1"
   reduce: mean
   scale: 1.0
   offset: 0.0
