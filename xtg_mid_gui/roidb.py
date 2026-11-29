@@ -18,7 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .delays import start_dir
+from .delays import shared, start_dir
 
 
 def path_for(proposal) -> Path:
@@ -39,6 +39,7 @@ def _write(proposal, db):
     p = path_for(proposal)
     try:
         fd, tmp = tempfile.mkstemp(suffix=".json", dir=p.parent)
+        shared(tmp)
         with os.fdopen(fd, "w") as f:
             json.dump(db, f, indent=1)
         os.replace(tmp, p)

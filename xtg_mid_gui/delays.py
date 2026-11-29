@@ -22,6 +22,17 @@ from pathlib import Path
 import numpy as np
 
 
+def shared(path, folder=False):
+    """Let everyone read and overwrite a file the GUI wrote (mkstemp makes
+    files private, 0600): files 0666, folders 2777: everyone can read and write (Den, 2026-11-29).
+    Errors are ignored (e.g. a file owned by somebody else)."""
+    try:
+        os.chmod(path, 0o2777 if folder else 0o666)
+    except OSError:
+        pass
+    return path
+
+
 def start_dir() -> Path:
     """Folder the GUI was started from (set by run_xtg_mid_gui.sh), else the current one."""
     return Path(os.environ.get("XTG_MID_START_DIR") or Path.cwd())
@@ -60,4 +71,5 @@ def save(path, table: dict):
     lines += [f"{r}, {table[r]:g}" for r in sorted(table)]
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text("\n".join(lines) + "\n")
+    shared(tmp)
     os.replace(tmp, path)

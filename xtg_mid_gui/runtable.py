@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .delays import start_dir
+from .delays import shared, start_dir
 
 COLUMNS = ["run", "delay_fs", "delay_from", "n_trains", "rois", "tiles", "last_analysed"]
 
@@ -70,6 +70,7 @@ def update(proposal, rows: dict) -> bool:
     p = path_for(proposal)
     try:
         fd, tmp = tempfile.mkstemp(suffix=".csv", dir=p.parent)
+        shared(tmp)
         with os.fdopen(fd, "w", newline="") as f:
             f.write(buf.getvalue())
         os.replace(tmp, p)

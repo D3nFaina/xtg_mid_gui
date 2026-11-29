@@ -346,3 +346,14 @@ def test_11456_phi_is_the_goniometer():
 def test_11456_chi_preset():
     from xtg_mid_gui.config import PARAM_PRESETS
     assert PARAM_PRESETS["chi, sample tilt (p11456, goniometer CHI_RZ)"] == ("MID_EXP_GON/MOTOR/CHI_RZ", "actualPosition", "deg")
+
+
+def test_files_written_by_the_gui_are_open_to_everyone(tmp_path, monkeypatch):
+    import stat
+    from xtg_mid_gui import delays, roidb, runtable
+    monkeypatch.setenv("XTG_MID_START_DIR", str(tmp_path))
+    roidb.save(11456, {"jf1": []}, runs=(1,))
+    runtable.update(11456, {1: dict(delay_fs=1.0)})
+    delays.save(delays.path_for(11456), {1: 1.0})
+    for p in (roidb.path_for(11456), runtable.path_for(11456), delays.path_for(11456)):
+        assert stat.S_IMODE(p.stat().st_mode) == 0o666, p
