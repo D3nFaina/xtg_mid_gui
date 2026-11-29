@@ -243,6 +243,7 @@ class SourceConfig:
 # From the p7016 notebooks (rocking_MID.ipynb): label -> (source, key, unit)
 PARAM_PRESETS = {
     "phi, sample rotation (p11456, goniometer PHI_RX)": ("MID_EXP_GON/MOTOR/PHI_RX", "actualPosition", "deg"),
+    "chi, sample tilt (p11456, goniometer CHI_RZ)": ("MID_EXP_GON/MOTOR/CHI_RZ", "actualPosition", "deg"),
     "phi, sample rotation (p7016, motor T3)": ("MID_EXP_UPP/MDL/DATA_SELECTOR_1", "midExpUppMotorT3.actualPosition", "deg"),
     "motor T2 (theta?)": ("MID_EXP_UPP/MDL/DATA_SELECTOR_1", "midExpUppMotorT2.actualPosition", ""),
     "sample temperature (Cobra gas)": ("MID_EXP_UPP/MDL/DATA_SELECTOR_2",
