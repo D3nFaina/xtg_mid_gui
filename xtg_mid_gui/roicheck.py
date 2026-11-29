@@ -8,6 +8,7 @@ from pyqtgraph.Qt import QtCore, QtWidgets
 
 from . import analysis as an
 from . import theme
+from .crop import OutsideCrop
 from .widgets import ShrinkCombo, fit_to_screen
 
 
@@ -95,10 +96,18 @@ class RoiPositionWindow(QtWidgets.QWidget):
             else:
                 imgs = d.images[det][m.keep[s]]
             if per == "run" and det not in d.stats:
-                with np.errstate(invalid="ignore"):
-                    imgs = np.nanmean(imgs, axis=0)[None] if len(imgs) else imgs
-            lvl = an.roi_bkg_level(imgs, bkg) if bkg else None
-            self._cache[key] = an.roi_position(imgs, roi.geometry(), mode, lvl)
+                if hasattr(imgs, "train_mean"):           # reference run kept around the ROIs (crop.py)
+                    imgs = imgs.train_mean()[None]
+                else:
+                    with np.errstate(invalid="ignore"):
+                        imgs = np.nanmean(imgs, axis=0)[None] if len(imgs) else imgs
+            try:
+                lvl = an.roi_bkg_level(imgs, bkg) if bkg else None
+                self._cache[key] = an.roi_position(imgs, roi.geometry(), mode, lvl)
+            except OutsideCrop:                       # ROI moved out of the kept boxes: read again
+                m._stale.add(s)
+                k = int(m.keep[s].sum()) if per != "run" else 1
+                return np.full(k, np.nan), np.full(k, np.nan)
         return self._cache[key]
 
     # ------------------------------------------------------------ drawing

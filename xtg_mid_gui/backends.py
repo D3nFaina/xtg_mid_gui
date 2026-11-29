@@ -20,6 +20,7 @@ from . import agipd
 from .analysis import photonize, spectrum_integral
 from .config import SourceConfig, Source, mask_key_for
 from . import maskstore
+from .crop import CropBuilder, crop_stack
 from .reduce import ImageReducer, reduce_images
 
 
@@ -27,7 +28,7 @@ from .reduce import ImageReducer, reduce_images
 class ScanData:
     scan: int
     delay: float                       # fs, NaN if unknown (type it in the scan table)
-    images: dict                       # detector name -> (n, ny, nx) float32
+    images: dict                       # detector name -> (n, ny, nx) float32, or crop.CropStack (ROI boxes only)
     pump: np.ndarray                   # (n,) pump diode
     probe: np.ndarray                  # (n,) probe diode
     crl: dict = field(default_factory=dict)   # "crl_pump_x" ... -> (n,), may be empty
@@ -61,13 +62,17 @@ class ScanData:
         if det not in self._mean:
             with np.errstate(invalid="ignore"), warnings.catch_warnings():
                 warnings.simplefilter("ignore", RuntimeWarning)          # NaN gaps between AGIPD tiles
-                self._mean[det] = np.nanmean(self.images[det], axis=0, dtype=np.float64).astype(np.float32)
+                im = self.images[det]
+                self._mean[det] = (im.mean if hasattr(im, "train_mean") else
+                                   np.nanmean(im, axis=0, dtype=np.float64).astype(np.float32))
         return self._mean[det]
 
 
 class Backend:
     name = "base"
     read_overview = True            # False: the reference run skips the all-tiles AGIPD view (kept by the GUI)
+    crop_geoms = None               # {detector: ROI geometries}: the reference run keeps only boxes around
+                                    # them (crop.py) instead of every full image; None = full images
 
     def __init__(self, cfg: SourceConfig):
         self.cfg = cfg
@@ -203,7 +208,8 @@ class SimulatedBackend(Backend):
                         amp = 25 * gain * pump[i] ** 2 * probe[i] * resp[i] + 0.4
                     frame += amp * p
                 img[i] = frame + rng.normal(0, 1.0, (ny, nx)).astype(np.float32)
-            images[det] = img
+            geoms = (self.crop_geoms or {}).get(det) if rois is None else None
+            images[det] = crop_stack(img, geoms) if geoms else img
         spectra, axes = {}, {}
         own = {self.cfg.pump_spec: pump, self.cfg.probe_spec: probe}
         for i, (name, sp) in enumerate(self.cfg.spectrometers.items()):
@@ -502,6 +508,8 @@ class ExtraDataBackend(Backend):
             parts_t, parts_a = [], []
             chunks = kd.split_trains(trains_per_part=CHUNK) if hasattr(kd, "split_trains") else [kd]
             flagged = False
+            geoms = (self.crop_geoms or {}).get(name) if reducer is None else None
+            builder = CropBuilder(geoms) if geoms else None      # reference run: only boxes around the ROIs
             for ch in chunks:                                     # chunks keep the memory low
                 a = np.asarray(ch.ndarray(), np.float32)
                 if not flagged and a.ndim == 4 and a.shape[1] > 1:
@@ -516,10 +524,14 @@ class ExtraDataBackend(Backend):
                     a = reduce_pulses(a, src, image_ndim=2)
                 t, m = per_train_mean(ch.train_id_coordinates(), a)
                 parts_t.append(t)
-                if reducer is None:
+                if builder is not None:
+                    builder.add(t, m)
+                elif reducer is None:
                     parts_a.append(m.astype(np.float32))
                 else:
                     reducer.add(t, m)
+            if builder is not None:
+                return builder.finish()
             t = np.concatenate(parts_t) if parts_t else np.array([], np.uint64)
             return (t, np.concatenate(parts_a)) if reducer is None else (np.unique(t), None)
 

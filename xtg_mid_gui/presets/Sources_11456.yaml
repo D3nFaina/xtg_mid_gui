@@ -62,11 +62,12 @@ spectrometers:
     dE: null
     mask_key: data.mask
 
-# gas monitor: pulse energy in µJ, one value per train (slow DOOCS property)
+# gas monitor: pulse energy in µJ, shot by shot from the fast output (data.intensityTD, first pulse),
+# matched to HIREX by train ID (Den, 2026-11-29; the slow pulseEnergy.photonFlux is not per shot)
 xgm:
-  source: SA2_XTD1_XGM/XGM/DOOCS
-  key: pulseEnergy.photonFlux
-  pulses: all
+  source: SA2_XTD1_XGM/XGM/DOOCS:output
+  key: data.intensityTD
+  pulses: "0:1"
   reduce: mean
   scale: 1.0
   offset: 0.0

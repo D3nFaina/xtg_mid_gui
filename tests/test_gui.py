@@ -456,7 +456,8 @@ def test_hirex_fit_and_xgm_11456():
     from xtg_mid_gui.config import config_for
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
     cfg = config_for("11456")
-    assert cfg.xgm.source == "SA2_XTD1_XGM/XGM/DOOCS" and cfg.xgm.key == "pulseEnergy.photonFlux"
+    assert cfg.xgm.source == "SA2_XTD1_XGM/XGM/DOOCS:output" and cfg.xgm.key == "data.intensityTD"
+    assert cfg.xgm.pulses == "0:1"
     w = XTGMidWindow(cfg, sim_kw=dict(n_shots=40))
     w.load([101, 102])
     w._draw_spec()

@@ -22,6 +22,7 @@ from . import delays as delay_file
 from . import analysis as an
 from . import compute, roidb, runtable, specfit, store, theme
 from .backends import ScanData, load_many, make_backend, parse_scans
+from .crop import OutsideCrop
 from .config import PARAM_PRESETS, PRESET_DIR, PRESETS, Source, SourceConfig, config_for, mask_key_for
 from .fitpage import FitPage
 from .roicheck import RoiPositionWindow
@@ -338,6 +339,9 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         self.fit_tab = 5
         self.tabs.addTab(self._build_param(), "Parameter scan")
         self.param_tab = 6
+        self.tabs.addTab(self._build_prof(), "ROI profiles")
+        self.prof_tab = 7
+        self.tabs.currentChanged.connect(lambda i: self._draw_prof() if i == self.prof_tab else None)
         split.addWidget(self.tabs)
         split.setStretchFactor(1, 1)
         split.setSizes([280, 1280])
@@ -834,6 +838,146 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         self.c_sn = theme.style_plot(g.addPlot(row=1, col=2), "Signal vs normaliser", "normaliser", "signal")
         v.addWidget(g)
         return w
+
+    # ------------------------------------------------------------ ROI profiles page
+    def _build_prof(self):
+        w = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(w)
+        v.addWidget(_label("One ROI on the mean image (the image chosen on the Detectors page) with two "
+                           "orthogonal projections over a wider window: x = sum over the ROI rows for every "
+                           "column, y = sum over the ROI columns for every row. Shaded: the ROI. Dotted: the "
+                           "background (background ROIs' mean per-pixel level x pixels summed). Dashed: zero. "
+                           "Orange: Gaussian + constant fit on the ROI ± half its width; the fraction of the Gaussian inside the ROI tells "
+                           "whether the ROI counts the whole peak.", "muted"))
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(_label("ROI:", "muted", wrap=False))
+        self.cmb_prof = ShrinkCombo(200, 110)
+        self.cmb_prof.currentTextChanged.connect(lambda *_: self._draw_prof())
+        row.addWidget(self.cmb_prof)
+        row.addWidget(_label("   window:", "muted", wrap=False))
+        self.sp_prof = QtWidgets.QDoubleSpinBox()
+        self.sp_prof.setRange(1.2, 20)
+        self.sp_prof.setSingleStep(0.5)
+        self.sp_prof.setValue(3.0)
+        self.sp_prof.setSuffix(" x ROI")
+        self.sp_prof.valueChanged.connect(lambda *_: self._draw_prof())
+        row.addWidget(self.sp_prof)
+        self.lbl_prof = _label("", "muted", wrap=False)
+        row.addWidget(self.lbl_prof, 1)
+        v.addLayout(row)
+        g = _glw()
+        self.pf_img = g.addPlot(row=0, col=0)
+        theme.style_plot(self.pf_img, "ROI (mean image)", "x (column)", "y (row)")
+        self.pf_img.invertY(True)
+        self.pf_img.setAspectLocked(True)
+        self.pf_y = theme.style_plot(g.addPlot(row=0, col=1), "y projection", "counts", "y (row)")
+        self.pf_y.invertY(True)
+        self.pf_y.setYLink(self.pf_img)
+        self.pf_x = theme.style_plot(g.addPlot(row=1, col=0), "x projection", "x (column)", "counts")
+        self.pf_x.setXLink(self.pf_img)
+        g.ci.layout.setColumnStretchFactor(0, 3)
+        g.ci.layout.setColumnStretchFactor(1, 2)
+        g.ci.layout.setRowStretchFactor(0, 3)
+        g.ci.layout.setRowStretchFactor(1, 2)
+        v.addWidget(g, 1)
+        return w
+
+    def _mean_image(self, det):
+        """The mean image shown on the Detectors page (its run choice), or None."""
+        scans = self.sorted_scans()
+        if not scans:
+            return None
+        s = self.views[det].source.currentData()
+        if s is None or s not in self.scans:
+            n = np.array([self.scans[k].n for k in scans], float)
+            return sum(self.scans[k].mean_image(det) * w for k, w in zip(scans, n)) / n.sum()
+        return self.scans[s].mean_image(det)
+
+    def _draw_prof(self):
+        if not hasattr(self, "pf_img"):
+            return
+        keys = self.signal_keys()
+        cur = self.cmb_prof.currentText()
+        self.cmb_prof.blockSignals(True)
+        self.cmb_prof.clear()
+        self.cmb_prof.addItems([k[0] for k in keys])
+        self.cmb_prof.setCurrentIndex(max(self.cmb_prof.findText(cur), 0))
+        self.cmb_prof.blockSignals(False)
+        if self.tabs.currentIndex() != self.prof_tab:
+            return                                        # drawn when the page is opened
+        for p in (self.pf_img, self.pf_x, self.pf_y):
+            p.clear()
+        self.prof_fit = {}
+        key = next((k for k in keys if k[0] == self.cmb_prof.currentText()), None)
+        im = None if key is None else self._mean_image(key[1])
+        if im is None:
+            self.lbl_prof.setText("   load scans and place a ROI first")
+            return
+        _, det, roi = key
+        g = roi.geometry()
+        bk = self.views[det].panel.background_geoms()
+        lvl = None
+        if bk:
+            tot = [an.roi_stats(im[None], b) for b in bk]
+            n = sum(t[1] for t in tot)
+            lvl = sum(float(t[0][0]) for t in tot if t[1]) / n if n else None
+        pr = an.roi_profiles(im, g, lvl, self.sp_prof.value())
+        y0, y1, x0, x1 = pr["window"]
+        img = pg.ImageItem(np.asarray(pr["crop"], np.float32))
+        img.setRect(QtCore.QRectF(x0, y0, x1 - x0, y1 - y0))
+        img.setColorMap(self.views[det].lut.gradient.colorMap())      # same colours as the Detectors page
+        fin = np.isfinite(pr["crop"])
+        if fin.any():
+            img.setLevels(np.nanpercentile(pr["crop"], [1, 99.5]))
+        self.pf_img.addItem(img)
+        col = pg.mkColor(roi.color)
+        cx, cy, rx, ry = g[:4]
+        if str(g[5] if len(g) > 5 else "ellipse").startswith("rect"):
+            outline = QtWidgets.QGraphicsRectItem(cx - rx, cy - ry, 2 * rx, 2 * ry)
+        else:
+            outline = QtWidgets.QGraphicsEllipseItem(cx - rx, cy - ry, 2 * rx, 2 * ry)
+        outline.setPen(pg.mkPen(col, width=2))
+        self.pf_img.addItem(outline)
+        for b in bk:                                      # background ROIs inside the window
+            bo = QtWidgets.QGraphicsEllipseItem(b[0] - b[2], b[1] - b[3], 2 * b[2], 2 * b[3])
+            bo.setPen(pg.mkPen(theme.neutral(160), width=1, style=QtCore.Qt.DotLine))
+            self.pf_img.addItem(bo)
+        self.pf_img.setXRange(x0, x1, padding=0)
+        self.pf_img.setYRange(y0, y1, padding=0)
+        zero = pg.mkPen(theme.neutral(140), width=1, style=QtCore.Qt.DashLine)
+        bpen = pg.mkPen(theme.neutral(180), width=2, style=QtCore.Qt.DotLine)
+        fpen = pg.mkPen((255, 165, 0), width=2)
+        info = []
+        for ax, p in (("x", self.pf_x), ("y", self.pf_y)):
+            d = pr[ax]
+            a, b = d["edges"]
+            r = (b - a) / 2                               # fit on the ROI +- its half-width: not the neighbours
+            near = (d["pos"] >= a - r) & (d["pos"] <= b + r)
+            fit = an.gauss_fit(d["pos"][near], d["prof"][near], peak=(a, b))
+            self.prof_fit[ax] = fit
+            rot = ax == "y"                               # y projection drawn sideways, aligned with the image
+            xy = (lambda u, w: (w, u)) if rot else (lambda u, w: (u, w))
+            lo = np.nanmin(np.concatenate([d["prof"], d["bkg"], [0.0]]))
+            hi = np.nanmax(np.concatenate([d["prof"], d["bkg"], [0.0]]))
+            span = pg.LinearRegionItem((a, b), orientation="horizontal" if rot else "vertical", movable=False,
+                                       brush=pg.mkBrush(col.red(), col.green(), col.blue(), 40),
+                                       pen=pg.mkPen(col.red(), col.green(), col.blue(), 120))
+            p.addItem(span)
+            p.addItem(pg.InfiniteLine(0, angle=0 if not rot else 90, pen=zero))
+            p.plot(*xy(d["pos"], d["prof"]), pen=pg.mkPen(col, width=2), symbol="o", symbolSize=4,
+                   symbolBrush=col, symbolPen=None, name="data")
+            p.plot(*xy(d["pos"], d["bkg"]), pen=bpen, name="background")
+            if fit is not None:
+                A, mu, sg, c = fit
+                t = np.linspace(max(d["pos"][0], a - r), min(d["pos"][-1], b + r), 400)
+                p.plot(*xy(t, A * np.exp(-0.5 * ((t - mu) / sg) ** 2) + c), pen=fpen, name="Gaussian fit")
+                frac = an.gauss_fraction(mu, sg, a, b)
+                info.append(f"{ax}: centre {mu:.1f}, FWHM {2.3548 * sg:.1f} px, ROI {b - a:.1f} px wide, "
+                            f"{100 * frac:.0f}% of the Gaussian inside")
+            else:
+                info.append(f"{ax}: no Gaussian fit")
+            (p.setXRange if rot else p.setYRange)(lo, hi, padding=0.05)
+        self.lbl_prof.setText("   " + "   |   ".join(info))
 
     # ------------------------------------------------------------ parameter scan page
     def _build_param(self):
@@ -1498,6 +1642,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             pre = self._start_reduce(rest, force)              # ROIs known: the other runs are reduced meanwhile
         keep = getattr(self, "_keep_overview", {})             # new AGIPD tiles: the all-tiles view stays
         self.backend.read_overview = not any(s in keep for s in ref)
+        self._set_crop()
         try:
             for s, d in load_many(self.backend, [(s, None) for s in ref]):
                 if not isinstance(d, Exception) and s in keep:
@@ -1720,6 +1865,18 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             warnings.simplefilter("ignore", RuntimeWarning)
             return v - np.nanmean(b)
 
+    def _set_crop(self):
+        """The reference run keeps only boxes around the ROIs (crop.py): the current ROIs, or
+        the default ones (as fractions of the image) for a detector that has none yet."""
+        from .rois import DEFAULT_ROIS, GENERIC
+        geoms = {}
+        for det, v in self.views.items():
+            if self.cfg.detectors[det].kind != "image":
+                continue                                  # AGIPD stack: small, kept whole
+            geoms[det] = ([r.geometry() for r in v.panel.rois] if v.panel.rois else
+                          [tuple(x[1:5]) for x in DEFAULT_ROIS.get(det, GENERIC)])
+        self.backend.crop_geoms = geoms
+
     def _roi_values(self, det, scan, roi, bkg):
         key = (det, scan, roi.geometry(), tuple(bkg))
         if key not in self._cache:
@@ -1733,7 +1890,11 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                     return np.full(d.n, np.nan)
                 self._cache[key] = v
             else:
-                self._cache[key] = an.roi_signal(d.images[det], roi.geometry(), bkg)
+                try:
+                    self._cache[key] = an.roi_signal(d.images[det], roi.geometry(), bkg)
+                except OutsideCrop:            # reference run: ROI moved out of the kept boxes
+                    self._stale.add(scan)
+                    return np.full(d.n, np.nan)
         v = self._cache[key]
         if self.per_pixel():
             n = self._roi_npx(det, scan, roi)
@@ -1752,7 +1913,11 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                 from .reduce import geom_key
                 n = d.stats[det].npx.get(geom_key(roi.geometry()), 0)
             else:
-                n = an.roi_stats(d.images[det], roi.geometry())[1]
+                try:
+                    n = an.roi_stats(d.images[det], roi.geometry())[1]
+                except OutsideCrop:
+                    self._stale.add(scan)
+                    return 0
             self._cache[key] = n
         return self._cache[key]
 
@@ -1795,6 +1960,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         if self.ref_scan in scans:
             self.statusBar().showMessage(f"reading run {self.ref_scan} with all its images")
             QtWidgets.QApplication.processEvents()
+            self._set_crop()
             for s, d in load_many(self.backend, [(self.ref_scan, None)]):
                 replace(s, d)
             self._cache_reference()
@@ -2085,6 +2251,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         self._draw_crl()
         self._draw_spec()
         self._draw_param()
+        self._draw_prof()
         if getattr(self, "pos_win", None) is not None:
             self.pos_win.refresh()
         self.fit_page.refresh()
