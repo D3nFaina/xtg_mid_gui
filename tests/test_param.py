@@ -90,3 +90,31 @@ def test_param_page_pools_runs_and_finds_the_peak():
     w.b_param.setChecked(False)
     assert not w.tabs.isTabVisible(w.param_tab) and not w.cfg.param_enabled
     w.close()
+
+
+def test_param_page_background_zero_line_and_hidden_traces():
+    pytest.importorskip("pyqtgraph")
+    import pyqtgraph as pg
+    from pyqtgraph.Qt import QtWidgets
+    from xtg_mid_gui.gui import XTGMidWindow
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
+    w = XTGMidWindow(sim_kw=dict(n_shots=45))
+    w.load([101, 102])
+    w.b_param.setChecked(True)
+    w.cmb_ppreset.setCurrentText("phi, sample rotation (p7016, motor T3)")
+    w.apply_param()
+    for p in (w.pp_norm, w.pp_raw):
+        names = [c.name() for c in p.listDataItems()]
+        assert any(n.startswith("bkg: ") for n in names) and "TG +1" in names
+        assert any(isinstance(i, pg.InfiniteLine) and i.angle == 0 and i.value() == 0 for i in p.items)
+        lo, hi = p.getViewBox().viewRange()[1]
+        assert lo <= 0 <= hi                                  # zero line in view
+    norm = {c.name(): c for c in w.pp_norm.listDataItems()}
+    raw = {c.name(): c for c in w.pp_raw.listDataItems()}
+    norm["TG +1"].setVisible(False)                           # legend click in the main plot
+    assert not raw["TG +1"].isVisible() and raw["Bragg"].isVisible()
+    w._draw_param()                                           # kept after a redraw
+    assert not {c.name(): c for c in w.pp_raw.listDataItems()}["TG +1"].isVisible()
+    {c.name(): c for c in w.pp_norm.listDataItems()}["TG +1"].setVisible(True)
+    assert {c.name(): c for c in w.pp_raw.listDataItems()}["TG +1"].isVisible()
+    w.close()
