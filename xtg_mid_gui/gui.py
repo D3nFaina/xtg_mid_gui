@@ -872,9 +872,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         self.pf_img.setAspectLocked(True)
         self.pf_y = theme.style_plot(g.addPlot(row=0, col=1), "y projection", "counts", "y (row)")
         self.pf_y.invertY(True)
-        self.pf_y.setYLink(self.pf_img)
         self.pf_x = theme.style_plot(g.addPlot(row=1, col=0), "x projection", "x (column)", "counts")
-        self.pf_x.setXLink(self.pf_img)
         g.ci.layout.setColumnStretchFactor(0, 3)
         g.ci.layout.setColumnStretchFactor(1, 2)
         g.ci.layout.setRowStretchFactor(0, 3)
@@ -977,6 +975,7 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             else:
                 info.append(f"{ax}: no Gaussian fit")
             (p.setXRange if rot else p.setYRange)(lo, hi, padding=0.05)
+            (p.setYRange if rot else p.setXRange)(d["pos"][0] - 0.5, d["pos"][-1] + 0.5, padding=0)   # own zoom
         self.lbl_prof.setText("   " + "   |   ".join(info))
 
     # ------------------------------------------------------------ parameter scan page
