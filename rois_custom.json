@@ -1,0 +1,512 @@
+{
+ "version": 1,
+ "runs": {
+  "101": {
+   "saved": "2026-11-30T08:17:04",
+   "detectors": {
+    "jf1": [
+     {
+      "name": "TG +1",
+      "shape": "ellipse",
+      "center": [
+       40.0,
+       50.0
+      ],
+      "radii": [
+       14.4,
+       14.0
+      ],
+      "angle": 0.0,
+      "background": false,
+      "enabled": true,
+      "color": [
+       230,
+       73,
+       128
+      ]
+     },
+     {
+      "name": "Bragg",
+      "shape": "ellipse",
+      "center": [
+       80.0,
+       50.0
+      ],
+      "radii": [
+       16.0,
+       16.0
+      ],
+      "angle": 0.0,
+      "background": false,
+      "enabled": true,
+      "color": [
+       18,
+       170,
+       130
+      ]
+     },
+     {
+      "name": "TG -1",
+      "shape": "ellipse",
+      "center": [
+       120.0,
+       50.0
+      ],
+      "radii": [
+       14.4,
+       14.0
+      ],
+      "angle": 0.0,
+      "background": false,
+      "enabled": true,
+      "color": [
+       132,
+       94,
+       247
+      ]
+     },
+     {
+      "name": "Background",
+      "shape": "ellipse",
+      "center": [
+       80.0,
+       15.0
+      ],
+      "radii": [
+       40.0,
+       8.0
+      ],
+      "angle": 0.0,
+      "background": true,
+      "enabled": true,
+      "color": [
+       225,
+       160,
+       0
+      ]
+     }
+    ],
+    "jf2": [
+     {
+      "name": "TG +2",
+      "shape": "ellipse",
+      "center": [
+       48.0,
+       35.0
+      ],
+      "radii": [
+       14.4,
+       14.0
+      ],
+      "angle": 0.0,
+      "background": false,
+      "enabled": true,
+      "color": [
+       230,
+       73,
+       128
+      ]
+     },
+     {
+      "name": "Bragg 2",
+      "shape": "ellipse",
+      "center": [
+       88.0,
+       55.0
+      ],
+      "radii": [
+       19.2,
+       18.0
+      ],
+      "angle": 0.0,
+      "background": false,
+      "enabled": true,
+      "color": [
+       18,
+       170,
+       130
+      ]
+     },
+     {
+      "name": "TG -2",
+      "shape": "ellipse",
+      "center": [
+       128.0,
+       75.0
+      ],
+      "radii": [
+       14.4,
+       14.0
+      ],
+      "angle": 0.0,
+      "background": false,
+      "enabled": true,
+      "color": [
+       132,
+       94,
+       247
+      ]
+     },
+     {
+      "name": "Background",
+      "shape": "ellipse",
+      "center": [
+       120.0,
+       12.0
+      ],
+      "radii": [
+       28.8,
+       7.0
+      ],
+      "angle": 0.0,
+      "background": true,
+      "enabled": true,
+      "color": [
+       225,
+       160,
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "102": {
+   "saved": "2026-11-30T08:17:04",
+   "detectors": {
+    "jf1": [
+     {
+      "name": "TG +1",
+      "shape": "ellipse",
+      "center": [
+       40.0,
+       50.0
+      ],
+      "radii": [
+       14.4,
+       14.0
+      ],
+      "angle": 0.0,
+      "background": false,
+      "enabled": true,
+      "color": [
+       230,
+       73,
+       128
+      ]
+     },
+     {
+      "name": "Bragg",
+      "shape": "ellipse",
+      "center": [
+       80.0,
+       50.0
+      ],
+      "radii": [
+       16.0,
+       16.0
+      ],
+      "angle": 0.0,
+      "background": false,
+      "enabled": true,
+      "color": [
+       18,
+       170,
+       130
+      ]
+     },
+     {
+      "name": "TG -1",
+      "shape": "ellipse",
+      "center": [
+       120.0,
+       50.0
+      ],
+      "radii": [
+       14.4,
+       14.0
+      ],
+      "angle": 0.0,
+      "background": false,
+      "enabled": true,
+      "color": [
+       132,
+       94,
+       247
+      ]
+     },
+     {
+      "name": "Background",
+      "shape": "ellipse",
+      "center": [
+       80.0,
+       15.0
+      ],
+      "radii": [
+       40.0,
+       8.0
+      ],
+      "angle": 0.0,
+      "background": true,
+      "enabled": true,
+      "color": [
+       225,
+       160,
+       0
+      ]
+     }
+    ],
+    "jf2": [
+     {
+      "name": "TG +2",
+      "shape": "ellipse",
+      "center": [
+       48.0,
+       35.0
+      ],
+      "radii": [
+       14.4,
+       14.0
+      ],
+      "angle": 0.0,
+      "background": false,
+      "enabled": true,
+      "color": [
+       230,
+       73,
+       128
+      ]
+     },
+     {
+      "name": "Bragg 2",
+      "shape": "ellipse",
+      "center": [
+       88.0,
+       55.0
+      ],
+      "radii": [
+       19.2,
+       18.0
+      ],
+      "angle": 0.0,
+      "background": false,
+      "enabled": true,
+      "color": [
+       18,
+       170,
+       130
+      ]
+     },
+     {
+      "name": "TG -2",
+      "shape": "ellipse",
+      "center": [
+       128.0,
+       75.0
+      ],
+      "radii": [
+       14.4,
+       14.0
+      ],
+      "angle": 0.0,
+      "background": false,
+      "enabled": true,
+      "color": [
+       132,
+       94,
+       247
+      ]
+     },
+     {
+      "name": "Background",
+      "shape": "ellipse",
+      "center": [
+       120.0,
+       12.0
+      ],
+      "radii": [
+       28.8,
+       7.0
+      ],
+      "angle": 0.0,
+      "background": true,
+      "enabled": true,
+      "color": [
+       225,
+       160,
+       0
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "last": {
+  "saved": "2026-11-30T08:17:04",
+  "detectors": {
+   "jf1": [
+    {
+     "name": "TG +1",
+     "shape": "ellipse",
+     "center": [
+      40.0,
+      50.0
+     ],
+     "radii": [
+      14.4,
+      14.0
+     ],
+     "angle": 0.0,
+     "background": false,
+     "enabled": true,
+     "color": [
+      230,
+      73,
+      128
+     ]
+    },
+    {
+     "name": "Bragg",
+     "shape": "ellipse",
+     "center": [
+      80.0,
+      50.0
+     ],
+     "radii": [
+      16.0,
+      16.0
+     ],
+     "angle": 0.0,
+     "background": false,
+     "enabled": true,
+     "color": [
+      18,
+      170,
+      130
+     ]
+    },
+    {
+     "name": "TG -1",
+     "shape": "ellipse",
+     "center": [
+      120.0,
+      50.0
+     ],
+     "radii": [
+      14.4,
+      14.0
+     ],
+     "angle": 0.0,
+     "background": false,
+     "enabled": true,
+     "color": [
+      132,
+      94,
+      247
+     ]
+    },
+    {
+     "name": "Background",
+     "shape": "ellipse",
+     "center": [
+      80.0,
+      15.0
+     ],
+     "radii": [
+      40.0,
+      8.0
+     ],
+     "angle": 0.0,
+     "background": true,
+     "enabled": true,
+     "color": [
+      225,
+      160,
+      0
+     ]
+    }
+   ],
+   "jf2": [
+    {
+     "name": "TG +2",
+     "shape": "ellipse",
+     "center": [
+      48.0,
+      35.0
+     ],
+     "radii": [
+      14.4,
+      14.0
+     ],
+     "angle": 0.0,
+     "background": false,
+     "enabled": true,
+     "color": [
+      230,
+      73,
+      128
+     ]
+    },
+    {
+     "name": "Bragg 2",
+     "shape": "ellipse",
+     "center": [
+      88.0,
+      55.0
+     ],
+     "radii": [
+      19.2,
+      18.0
+     ],
+     "angle": 0.0,
+     "background": false,
+     "enabled": true,
+     "color": [
+      18,
+      170,
+      130
+     ]
+    },
+    {
+     "name": "TG -2",
+     "shape": "ellipse",
+     "center": [
+      128.0,
+      75.0
+     ],
+     "radii": [
+      14.4,
+      14.0
+     ],
+     "angle": 0.0,
+     "background": false,
+     "enabled": true,
+     "color": [
+      132,
+      94,
+      247
+     ]
+    },
+    {
+     "name": "Background",
+     "shape": "ellipse",
+     "center": [
+      120.0,
+      12.0
+     ],
+     "radii": [
+      28.8,
+      7.0
+     ],
+     "angle": 0.0,
+     "background": true,
+     "enabled": true,
+     "color": [
+      225,
+      160,
+      0
+     ]
+    }
+   ]
+  }
+ }
+}

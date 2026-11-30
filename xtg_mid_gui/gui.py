@@ -608,8 +608,10 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         f.addRow("and by ROI", self.cmb_normroi)
         self.cmb_cutroi = ShrinkCombo(140, 80)
         self.cmb_cutroi.addItem("none")
-        self.cmb_cutroi.setToolTip("Keep only the shots whose signal in this ROI is between min and max\n"
-                                   "(per shot, background ROI subtracted, 'ROI value' sum or mean per pixel).\n"
+        self.cmb_cutroi.setToolTip("Keep only the shots whose signal in this ROI is between min and max:\n"
+                                   "per shot, background ROI subtracted, divided by the ROI's pixel count\n"
+                                   "(mean per pixel, whatever 'ROI value' is). Cut shots are drawn as grey x\n"
+                                   "on the correlation plots and are removed everywhere, like the diode cuts.\n"
                                    "Tick min, max, both or none: an unticked limit is not applied.")
         f.addRow("cut on ROI", self.cmb_cutroi)
         self.cb_cutmin, self.cb_cutmax = QtWidgets.QCheckBox("min ≥"), QtWidgets.QCheckBox("max ≤")
@@ -2498,6 +2500,9 @@ class XTGMidWindow(QtWidgets.QMainWindow):
             return
         (label, det, roi), lo, hi = c
         v = np.asarray(self._roi_values(det, s, roi, self.bkg_geoms(det)), float)
+        if not self.per_pixel():                         # the cut is always on the mean per pixel
+            n = self._roi_npx(det, s, roi)
+            v = v / n if n else np.full(len(v), np.nan)
         ok = np.isfinite(v)
         if lo is not None:
             ok &= v >= lo
@@ -2735,6 +2740,8 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         probe = self._concat(lambda s: self.inten(s, 'probe'))
         cols = self._delay_colors()
         self._scatter(self.c_pp, probe, pump, cols, "Pump vs probe")
+        self._cut_marks(self.c_pp, self._concat_cut(lambda s: self.inten(s, 'probe')),
+                        self._concat_cut(lambda s: self.inten(s, 'pump')))
         if self.cmb_diode_view.currentText() == "vs shot number":
             self._draw_diode_trace()
         else:
@@ -2762,6 +2769,26 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         self._scatter(self.c_spr, probe, sig, cols, f"{roi.name} vs probe")
         self._scatter(self.c_sn, nrm, sig, cols, f"{roi.name} vs {nrm_name}")
         self.c_sn.setLabel("bottom", nrm_name)
+        cut = self._concat_cut(lambda s: self.roi_values(det, s, roi, bkg))
+        for p, fx in ((self.c_spu, lambda s: self.inten(s, 'pump')), (self.c_spr, lambda s: self.inten(s, 'probe')),
+                      (self.c_sn, self.norm_values)):
+            self._cut_marks(p, self._concat_cut(fx), cut)
+
+    def _concat_cut(self, fn):
+        """Like _concat, but the shots that the cuts removed."""
+        scans = self.sorted_scans()
+        if not scans:
+            return np.array([])
+        return np.concatenate([np.asarray(fn(s), float)[~self.keep[s]] for s in scans])
+
+    @staticmethod
+    def _cut_marks(p, x, y):
+        """Cut shots as grey x (as on the diode-vs-shot plots), behind the kept points."""
+        ok = np.isfinite(x) & np.isfinite(y)
+        if ok.any():
+            it = pg.ScatterPlotItem(x[ok], y[ok], size=6, symbol="x", pen=pg.mkPen(theme.neutral(160)), brush=None)
+            it.setZValue(-1)
+            p.addItem(it)
 
     def spec_integrals(self, name):
         """(integral, pump, probe, scans) over kept shots of used scans, or None if no data."""
