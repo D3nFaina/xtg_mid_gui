@@ -75,6 +75,15 @@ def _spin(lo, hi, val, step, dec=2):
     return s
 
 
+def _log_ticks(lo, hi, size, std_ticks):
+    """Log-axis ticks (in log10 units) labelled at 1 x 10^n, plus 2 and 5 x 10^n when the
+    axis spans few decades: pyqtgraph's default labels every 1..9 x 10^n, which overlap."""
+    span = hi - lo
+    mult = [1] if span > 4 else [1, 2, 5] if span > 0.7 else [1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9]
+    vals = [v + np.log10(m) for v in range(int(np.floor(lo)), int(np.ceil(hi)) + 1) for m in mult]
+    return [(None, [x for x in vals if lo <= x <= hi])]
+
+
 def _scroll(page, vertical=True):
     """Page inside a frameless scroll area: its minimum size no longer sets the window's, so
     the window never grows past the screen; scroll bars appear only when it does not fit."""
@@ -810,6 +819,9 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                                   "Opens the 'Parameter scan' page, where you paste its source and key.")
         self.cmb_xaxis.activated.connect(self._xaxis_chosen)
         row.addWidget(self.cmb_xaxis)
+        self.cb_dlog = self._log_box(lambda: (self.p_raw, self.p_norm, self.p_diode),
+                                    lambda: self._draw_delay(self.sorted_scans()) if self.scans else None)
+        row.addWidget(self.cb_dlog)
         row.addStretch(1)
         v.addLayout(row)
         g = _glw()
@@ -1063,7 +1075,8 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         self.cmb_pfit_curve.setToolTip("curve of the normalised plot to fit")
         self.b_pfit_reset = QtWidgets.QPushButton("Reset guides")
         self.b_pfit_reset.setToolTip("put the guides back on the data (highest points, FWHM from the data)")
-        for wdg in (self.cb_pfit, self.cmb_pfit_n, self.cmb_pfit_curve, self.b_pfit_reset):
+        self.cb_plog = self._log_box(lambda: (self.pp_norm, self.pp_raw, self.pp_int), self._draw_param)
+        for wdg in (self.cb_plog, self.cb_pfit, self.cmb_pfit_n, self.cmb_pfit_curve, self.b_pfit_reset):
             row.addWidget(wdg)
         self.lbl_pfit = _label("", "muted", wrap=True)
         self.lbl_pfit.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
@@ -1392,7 +1405,9 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         for p in plots:
             p.enableAutoRange()
         for p in (self.pp_norm, self.pp_raw):
-            p._include_zero = True
+            p._include_zero = not self._is_log(p)
+            if self._is_log(p):                              # no zero on a log axis
+                continue
             p.addItem(pg.InfiniteLine(0, angle=0, pen=pg.mkPen(theme.neutral(140), width=1,
                                                               style=QtCore.Qt.DashLine)))
         self._link_param_hidden()
@@ -1431,18 +1446,27 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         if c is None:
             self.lbl_pfit.setText("no curve to fit")
             return
-        x, y = (np.asarray(a, float) for a in c.getData())
+        x, y = (np.asarray(a, float) for a in (c.xData, c.yData))   # data, not the log10 display
         e = np.asarray(c._err, float)
         n = self.cmb_pfit_n.currentIndex() + 1
         g = self._pfit_guides
         if reset or g is None or len(g["centres"]) != n:
             g = self._pfit_guides = self._new_pfit_guides(x, y, n)
+        log = self._is_log(self.pp_norm)
+        if g.get("log", False) != log:                    # log y switched: same baseline, new units
+            v = g["base"].value()
+            g["base"].setValue(np.log10(v) if log and v > 0 else
+                               float(np.log10(np.nanmin(y[y > 0]))) if log and (y > 0).any() else
+                               0.0 if log else 10 ** v)
+            g["log"] = log
         for it in g["centres"] + g["bands"] + [g["base"]]:
             if it.scene() is None or it not in self.pp_norm.items:
                 self.pp_norm.addItem(it, ignoreBounds=True)
         centres = [ln.value() for ln in g["centres"]]
         fwhms = [abs(b.getRegion()[1] - b.getRegion()[0]) for b in g["bands"]]
-        res = an.gauss_multi_fit(x, y, e, centres, fwhms, g["base"].value())
+        base = g["base"].value()
+        base = 10 ** base if log else base                # on a log axis the line sits at log10(value)
+        res = an.gauss_multi_fit(x, y, e, centres, fwhms, base)
         if res is None:
             self.lbl_pfit.setText("fit did not converge: move the guides closer to the peaks")
             return
@@ -1492,7 +1516,10 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         w = float(np.ptp(above)) if len(above) > 1 else span / 6
         w = min(max(w, span / 20), span / (2 * n))
         cols = [(255, 165, 0), (0, 200, 255)]
-        g = dict(centres=[], bands=[], base=pg.InfiniteLine(base, angle=0, movable=True,
+        if self._is_log(self.pp_norm):
+            pos = y[y > 0]
+            base = float(np.log10(np.min(pos))) if len(pos) else 0.0
+        g = dict(log=self._is_log(self.pp_norm), centres=[], bands=[], base=pg.InfiniteLine(base, angle=0, movable=True,
                                                              pen=pg.mkPen((200, 200, 200), width=2,
                                                                           style=QtCore.Qt.DashLine),
                                                              label="baseline", labelOpts=dict(position=0.05)))
@@ -2507,19 +2534,50 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         if len(t) == 0:
             return None
         style = style or (QtCore.Qt.DashLine if dash else QtCore.Qt.SolidLine)
-        eb = theme.error_bars(t, y, e, color)
+        y_, e_ = np.asarray(y, float), np.nan_to_num(np.asarray(e, float))
+        if self._is_log(p):                    # the view is in log10 units: bars and limits too
+            with np.errstate(invalid="ignore", divide="ignore"):
+                ly = np.where(y_ > 0, np.log10(y_), np.nan)
+                top = np.log10(y_ + e_) - ly
+                low = y_ - e_
+                bot = np.where(low > 0, ly - np.log10(np.where(low > 0, low, 1)), top)
+            eb = pg.ErrorBarItem(x=np.asarray(t, float), y=ly, top=np.nan_to_num(top),
+                                 bottom=np.nan_to_num(bot), beam=0,
+                                 pen=pg.mkPen(tuple(color[:3]) + (230,), width=1.5))
+            lims = (ly - bot, ly + top)
+        else:
+            eb = theme.error_bars(t, y, e, color)
+            lims = (y_ - e_, y_ + e_)
         p.addItem(eb)
         c = p.plot(t, y, pen=pg.mkPen(color, width=1, style=style), symbol="o", symbolSize=4,
                    symbolBrush=color, symbolPen=None, name=name)
         c._eb = eb
         c._err = np.asarray(e, float)
-        c._ylims = (np.asarray(y, float) - np.nan_to_num(e), np.asarray(y, float) + np.nan_to_num(e))
+        c._ylims = lims
 
         def shown():
             eb.setVisible(c.isVisible())
             self.rescale_y(p)
         c.visibleChanged.connect(shown)
         return c
+
+    @staticmethod
+    def _is_log(p):
+        return bool(getattr(p, "_log_y", False))
+
+    def _log_box(self, plots, redraw):
+        """'log y' check box: plots() get a log10 y axis (points <= 0 are not drawn)."""
+        cb = QtWidgets.QCheckBox("log y")
+        cb.setToolTip("log scale on the y axis of these plots (points at or below zero are not drawn)")
+
+        def toggled(on):
+            for p in plots():
+                p._log_y = on
+                p.getAxis("left").logTickValues = _log_ticks    # labels at 1, 2, 5 x 10^n only
+                p.setLogMode(y=on)
+            redraw()
+        cb.toggled.connect(toggled)
+        return cb
 
     @staticmethod
     def rescale_y(p):
