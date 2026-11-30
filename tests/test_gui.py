@@ -469,8 +469,10 @@ def test_hirex_fit_and_xgm_11456():
 
 
 def test_roi_cut_min_max_each_optional():
-    """'cut on ROI': no limit ticked = no cut; min only, max only, or both."""
+    """'cut on ROI' (mean per pixel): no limit ticked = no cut; min only, max only, or both;
+    cut shots are grey x on the correlation plots."""
     import numpy as np
+    import pyqtgraph as pg
     from pyqtgraph.Qt import QtWidgets
     from xtg_mid_gui.gui import XTGMidWindow
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -482,7 +484,7 @@ def test_roi_cut_min_max_each_optional():
     w.cmb_cutroi.setCurrentText(label)
     w.recompute()
     assert np.array_equal(w.keep[s], base)                       # nothing ticked: no cut
-    v = w._roi_values(det, s, roi, w.bkg_geoms(det))
+    v = w._roi_values(det, s, roi, w.bkg_geoms(det)) / w._roi_npx(det, s, roi)   # mean per pixel
     med = float(np.nanmedian(v[base]))
     w.sp_cutmin.setValue(med)
     w.cb_cutmin.setChecked(True)
@@ -497,6 +499,10 @@ def test_roi_cut_min_max_each_optional():
     w.sp_cutmin.setValue(float(np.nanpercentile(v[base], 20)))
     w.recompute()
     assert np.array_equal(w.keep[s], base & (v <= med) & (v >= w.sp_cutmin.value()))
+    w.cmb_sig.setCurrentText(label)
+    w._draw_corr()
+    marks = [it for it in w.c_spu.items if isinstance(it, pg.ScatterPlotItem) and it.opts["symbol"] == "x"]
+    assert marks and len(marks[0].data) == int((~w.keep[101]).sum() + (~w.keep[102]).sum())
     w.sp_cutmin.setValue(1e9)                                    # would cut every shot: not applied
     w.recompute()
     assert np.array_equal(w.keep[s], base) and "not applied" in w.lbl_cuts.text()
