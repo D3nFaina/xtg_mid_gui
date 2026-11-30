@@ -188,3 +188,31 @@ def test_param_page_gaussian_fit_with_guides():
     w.cb_pfit.setChecked(False)
     assert w.pfit_result is None and w.lbl_pfit.text() == ""
     w.close()
+
+
+def test_log_y_toggles_on_delay_and_param_pages():
+    """'log y' gives a log10 y axis; the Gaussian fit gives the same numbers in both modes."""
+    pytest.importorskip("pyqtgraph")
+    from pyqtgraph.Qt import QtWidgets
+    from xtg_mid_gui.gui import XTGMidWindow
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    w = XTGMidWindow(sim_kw=dict(n_shots=45))
+    w.load([101, 102])
+    lin = w.p_raw.getViewBox().viewRange()[1]
+    w.cb_dlog.setChecked(True)
+    log = w.p_raw.getViewBox().viewRange()[1]
+    assert w.p_raw.ctrl.logYCheck.isChecked() and log[1] < 10 < lin[1]      # log10 units
+    w.cb_dlog.setChecked(False)
+    assert not w.p_raw.ctrl.logYCheck.isChecked()
+    w.b_param.setChecked(True)
+    w.cmb_ppreset.setCurrentText("phi, sample rotation (p7016, motor T3)")
+    w.apply_param()
+    w.cb_pfit.setChecked(True)
+    a = w.pfit_result
+    w.cb_plog.setChecked(True)
+    assert w.pp_norm.ctrl.logYCheck.isChecked()
+    b = w.pfit_result
+    assert a is not None and b is not None
+    assert np.allclose(a["p"], b["p"], rtol=1e-3)
+    w.close()
+    app.processEvents()
