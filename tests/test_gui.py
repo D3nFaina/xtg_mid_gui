@@ -466,3 +466,39 @@ def test_hirex_fit_and_xgm_11456():
     assert w.xgm_plots is None and "XGM shot by shot" in xgm.titleLabel.text and "vs XGM" in vs.titleLabel.text
     assert "Integral distribution" in hist.titleLabel.text
     w.close()
+
+
+def test_roi_cut_min_max_each_optional():
+    """'cut on ROI': no limit ticked = no cut; min only, max only, or both."""
+    import numpy as np
+    from pyqtgraph.Qt import QtWidgets
+    from xtg_mid_gui.gui import XTGMidWindow
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    w = XTGMidWindow(sim_kw=dict(n_shots=60))
+    w.load([101, 102])
+    s = 101
+    base = w.keep[s].copy()
+    label, det, roi = w.signal_keys()[0]
+    w.cmb_cutroi.setCurrentText(label)
+    w.recompute()
+    assert np.array_equal(w.keep[s], base)                       # nothing ticked: no cut
+    v = w._roi_values(det, s, roi, w.bkg_geoms(det))
+    med = float(np.nanmedian(v[base]))
+    w.sp_cutmin.setValue(med)
+    w.cb_cutmin.setChecked(True)
+    w.recompute()
+    assert np.array_equal(w.keep[s], base & (v >= med)) and label in w.lbl_cuts.text()
+    w.cb_cutmin.setChecked(False)
+    w.sp_cutmax.setValue(med)
+    w.cb_cutmax.setChecked(True)
+    w.recompute()
+    assert np.array_equal(w.keep[s], base & (v <= med))
+    w.cb_cutmin.setChecked(True)
+    w.sp_cutmin.setValue(float(np.nanpercentile(v[base], 20)))
+    w.recompute()
+    assert np.array_equal(w.keep[s], base & (v <= med) & (v >= w.sp_cutmin.value()))
+    w.sp_cutmin.setValue(1e9)                                    # would cut every shot: not applied
+    w.recompute()
+    assert np.array_equal(w.keep[s], base) and "not applied" in w.lbl_cuts.text()
+    w.close()
+    app.processEvents()

@@ -606,6 +606,30 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                                     "diffracted by the lattice, so it carries probe x Bragg reflectivity).\n"
                                     "For TG ∝ pump² x probe x R_Bragg: ROI = Bragg and normalise = pump^2.")
         f.addRow("and by ROI", self.cmb_normroi)
+        self.cmb_cutroi = ShrinkCombo(140, 80)
+        self.cmb_cutroi.addItem("none")
+        self.cmb_cutroi.setToolTip("Keep only the shots whose signal in this ROI is between min and max\n"
+                                   "(per shot, background ROI subtracted, 'ROI value' sum or mean per pixel).\n"
+                                   "Tick min, max, both or none: an unticked limit is not applied.")
+        f.addRow("cut on ROI", self.cmb_cutroi)
+        self.cb_cutmin, self.cb_cutmax = QtWidgets.QCheckBox("min ≥"), QtWidgets.QCheckBox("max ≤")
+        self.sp_cutmin, self.sp_cutmax = _spin(-1e9, 1e9, 0, 10, 1), _spin(-1e9, 1e9, 1e4, 10, 1)
+        for cb, sp in ((self.cb_cutmin, self.sp_cutmin), (self.cb_cutmax, self.sp_cutmax)):
+            sp.setEnabled(False)
+            sp.setMinimumWidth(60)
+            sp.setMaximumWidth(110)
+            cb.setToolTip(f"keep shots with ROI signal {'≥' if cb is self.cb_cutmin else '≤'} this value "
+                          "(unticked: no limit)")
+            cb.toggled.connect(sp.setEnabled)
+            cb.toggled.connect(self._schedule)
+            sp.valueChanged.connect(self._schedule)
+            row_ = QtWidgets.QHBoxLayout()
+            row_.setContentsMargins(0, 0, 0, 0)
+            row_.addWidget(cb)
+            row_.addWidget(sp)
+            row_.addStretch(1)
+            f.addRow(row_)
+        self.cmb_cutroi.currentTextChanged.connect(self._schedule)
         self.lbl_cuts = _label("", "muted")
         self.lbl_cuts.setToolTip("A cut that would remove every shot of a scan is skipped for that scan")
         f.addRow(self.lbl_cuts)
@@ -2401,11 +2425,13 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         scans = self.sorted_scans()
         self._stale = set()
         cut, skipped = {}, {}
+        self._fill_roi_combo(self.cmb_cutroi)
         for s in scans:
             r = {}
             self.keep[s] = an.clean_scan(self.inten(s, 'pump'), self.inten(s, 'probe'), self.sp_mad.value(),
                                          self.sp_min.value(), self.cb_pos.isChecked(), report=r,
                                          threshold=self.sp_pos.value())
+            self._roi_cut(s, r)
             for k, v in r["cut"].items():
                 cut[k] = cut.get(k, 0) + v
             for k in r["skipped"]:
@@ -2456,9 +2482,42 @@ class XTGMidWindow(QtWidgets.QMainWindow):
         if getattr(self, "cb_autosave", None) is not None and self.cb_autosave.isChecked() and self.series:
             self._autosave_timer.start()
 
+    def roi_cut(self):
+        """((label, det, roi), min or None, max or None) of the 'cut on ROI' setting, or None."""
+        if not hasattr(self, "cmb_cutroi"):
+            return None
+        lo = self.sp_cutmin.value() if self.cb_cutmin.isChecked() else None
+        hi = self.sp_cutmax.value() if self.cb_cutmax.isChecked() else None
+        k = next((k for k in self.signal_keys() if k[0] == self.cmb_cutroi.currentText()), None)
+        return None if k is None or (lo is None and hi is None) else (k, lo, hi)
+
+    def _roi_cut(self, s, report):
+        """Drop from keep[s] the shots whose ROI signal is outside [min, max] (see roi_cut)."""
+        c = self.roi_cut()
+        if c is None:
+            return
+        (label, det, roi), lo, hi = c
+        v = np.asarray(self._roi_values(det, s, roi, self.bkg_geoms(det)), float)
+        ok = np.isfinite(v)
+        if lo is not None:
+            ok &= v >= lo
+        if hi is not None:
+            ok &= v <= hi
+        keep = self.keep[s]
+        name = (f"{label} outside [{lo:g}, {hi:g}]" if lo is not None and hi is not None
+                else f"{label} < {lo:g}" if lo is not None else f"{label} > {hi:g}")
+        if len(ok) != len(keep) or not (keep & ok).any():
+            report["skipped"].append(name)               # would remove every shot: not applied
+            return
+        report["cut"][name] = int((keep & ~ok).sum())
+        self.keep[s] = keep & ok
+
     def _fill_normroi(self):
         """ROIs offered as normaliser: the signal ROIs (kept selection if still there)."""
-        cmb = self.cmb_normroi
+        self._fill_roi_combo(self.cmb_normroi)
+
+    def _fill_roi_combo(self, cmb):
+        """none + the signal ROIs (kept selection if still there)."""
         cur = cmb.currentText()
         names = ["none"] + [k[0] for k in self.signal_keys()]
         if [cmb.itemText(i) for i in range(cmb.count())] != names:
@@ -3111,6 +3170,8 @@ class XTGMidWindow(QtWidgets.QMainWindow):
                     mad_cut=float(self.sp_mad.value()), min_over_median=float(self.sp_min.value()),
                     drop_nonpositive=int(self.cb_pos.isChecked()),
                     diode_threshold=float(self.sp_pos.value()),
+                    roi_cut=("none" if self.roi_cut() is None else
+                             f"{self.roi_cut()[0][0]}: min {self.roi_cut()[1]}, max {self.roi_cut()[2]}"),
                     background=f"run {brun}" if mode == "run" else mode, roi_value=self.cmb_value.currentText(),
                     intensity_from=self.cfg.intensity_from, software="xtg_mid_gui")
         export.write(path, meta, runs, dets)
